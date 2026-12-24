@@ -1,0 +1,5 @@
+apiVersion: hl/v1
+kind: Person
+name: alex
+telegram_id: 100000001
+groups: [admins]

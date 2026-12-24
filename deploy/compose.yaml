@@ -1,0 +1,29 @@
+# hl-api on a host where the VPN panel listens on loopback.
+name: hl-api
+services:
+  hl-api:
+    image: ghcr.io/mishin-iv/hlctl:v0.1.0
+    container_name: hl-api
+    network_mode: host          # every listener is bound to 127.0.0.1
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    environment:
+      HL_API_SETTINGS: /run/hl/api.json
+      HL_API_DATA: /var/lib/hl/api
+      HL_API_GEO: /var/lib/hl/geo
+    volumes:
+      - /var/lib/hl/run/hl-api:/run/hl:ro
+      - /var/lib/hl/api:/var/lib/hl/api
+      - /var/lib/hl/geo:/var/lib/hl/geo:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8091/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

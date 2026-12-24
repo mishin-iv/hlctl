@@ -1,0 +1,527 @@
+"""People, their VPN clients and their subscriptions."""
+
+import secrets
+import string
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from threading import RLock
+from uuid import uuid4
+
+from pydantic import BaseModel
+from sqlalchemy import Engine, delete, func, select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Session
+
+from hlctl.api.db import (
+    Client,
+    ClientKind,
+    Device,
+    Event,
+    Person,
+    PersonStatus,
+    Source,
+    Subscription,
+    Traffic,
+    now,
+)
+from hlctl.errors import ConflictError, NotFoundError
+from hlctl.vpn.backend import BackendClient, VpnBackend
+
+ACTIVE_WINDOW = timedelta(days=7)
+_TAG_ALPHABET = string.ascii_lowercase + string.digits
+# The old bot stored every user without a Telegram username under this name.
+SHARED_LEGACY_NAME = "none"
+# Names of clients made by hlctl. Telegram usernames can't contain a hyphen.
+OWN_PREFIX = "p-"
+
+
+class Usage(BaseModel):
+    up: int = 0
+    down: int = 0
+
+
+class PersonView(BaseModel):
+    id: int
+    telegram_id: int | None
+    username: str | None
+    display_name: str
+    source: str
+    status: str
+    access_source: str | None
+    created_at: datetime
+    has_subscription: bool
+    has_legacy_key: bool
+    month: Usage
+    last_fetch_at: datetime | None
+    last_client_app: str | None
+    devices: int
+
+
+class AccessView(BaseModel):
+    """Answer to a person asking for their own access."""
+
+    status: str
+    url: str | None = None
+    migrating: bool = False
+    created: bool = False
+
+
+class MigrationView(BaseModel):
+    migrated: list[str]
+    legacy_active: list[str]
+    idle: list[str]
+    unowned_legacy: dict[str, Usage]
+
+
+class ImportView(BaseModel):
+    imported: int
+    known: int
+    unowned: list[str]
+
+
+class DayUsage(BaseModel):
+    day: str
+    up: int
+    down: int
+
+
+@dataclass(frozen=True)
+class Feed:
+    """What the public endpoint needs to answer one fetch."""
+
+    uuid: str | None
+    month: Usage
+
+
+def _clean_username(value: str | None) -> str | None:
+    value = (value or "").strip().lstrip("@")
+    return value or None
+
+
+def label(person: Person) -> str:
+    if person.username:
+        return "@" + person.username
+    return person.display_name or f"person {person.id}"
+
+
+class VpnService:
+    """All changes run under one lock: hl-api is a single process, and a change
+    touches both the VPN server and the database."""
+
+    def __init__(self, engine: Engine, backend: VpnBackend, subscription_base: str) -> None:
+        self._engine = engine
+        self._backend = backend
+        self._base = subscription_base.rstrip("/")
+        self._lock = RLock()
+
+    @contextmanager
+    def _change(self) -> Generator[Session]:
+        with self._lock, Session(self._engine) as db, db.begin():
+            yield db
+
+    # People asking for themselves
+
+    def request_access(self, telegram_id: int, username: str | None, name: str) -> AccessView:
+        username = _clean_username(username)
+        with self._change() as db:
+            person = db.scalar(select(Person).where(Person.telegram_id == telegram_id))
+            legacy = self._unclaimed_legacy(db, username)
+            if person is None and legacy is not None:
+                person = legacy
+                person.telegram_id = telegram_id
+                self._log(db, f"tg:{telegram_id}", "claim-legacy", person)
+            elif person is None:
+                person = Person(
+                    telegram_id=telegram_id, source=Source.SELF, status=PersonStatus.PENDING
+                )
+                db.add(person)
+                db.flush()
+                self._log(db, f"tg:{telegram_id}", "request-access", person)
+            elif legacy is not None and person.status != PersonStatus.DISABLED:
+                self._merge(db, legacy, person)
+            person.username = username
+            person.display_name = name[:200]
+            if person.status != PersonStatus.ACTIVE:
+                return AccessView(status=person.status)
+            created = self._ensure_access(db, person, f"tg:{telegram_id}")
+            return self._access(person, created)
+
+    def own_access(self, telegram_id: int) -> PersonView:
+        with Session(self._engine) as db:
+            return self._view(db, self._by_telegram(db, telegram_id))
+
+    def reset_own(self, telegram_id: int) -> AccessView:
+        with self._change() as db:
+            person = self._by_telegram(db, telegram_id)
+            return self._reset(db, person, f"tg:{telegram_id}")
+
+    # Admin actions
+
+    def people(self, query: str = "", status: str | None = None) -> list[PersonView]:
+        statement = select(Person).order_by(func.lower(Person.username), Person.id)
+        if status:
+            statement = statement.where(Person.status == status)
+        needle = query.strip().lstrip("@").lower()
+        with Session(self._engine) as db:
+            return [
+                self._view(db, p)
+                for p in db.scalars(statement)
+                if not needle
+                or needle in (p.username or "").lower()
+                or needle in p.display_name.lower()
+                or needle == str(p.telegram_id)
+            ]
+
+    def person(self, person_id: int) -> PersonView:
+        with Session(self._engine) as db:
+            return self._view(db, self._get(db, person_id))
+
+    def access(self, person_id: int) -> AccessView:
+        with Session(self._engine) as db:
+            return self._access(self._get(db, person_id), created=False)
+
+    def add_person(
+        self, name: str, telegram_id: int | None, username: str | None, actor: str
+    ) -> PersonView:
+        username = _clean_username(username)
+        with self._change() as db:
+            if telegram_id is not None and db.scalar(
+                select(Person.id).where(Person.telegram_id == telegram_id)
+            ):
+                raise ConflictError("someone with this Telegram ID exists already")
+            if username and db.scalar(
+                select(Person.id).where(func.lower(Person.username) == username.lower())
+            ):
+                raise ConflictError("someone with this username exists already")
+            person = Person(
+                telegram_id=telegram_id,
+                username=username,
+                display_name=name,
+                source=Source.ADMIN,
+                access_source=Source.ADMIN,
+                status=PersonStatus.ACTIVE,
+            )
+            db.add(person)
+            db.flush()
+            self._ensure_access(db, person, actor)
+            return self._view(db, person)
+
+    def activate(self, person_id: int, actor: str) -> AccessView:
+        """Approve a new person, enable a disabled one, or give an old-key owner
+        a subscription."""
+        with self._change() as db:
+            person = self._get(db, person_id)
+            if person.status == PersonStatus.PENDING:
+                person.access_source = Source.ADMIN
+                self._log(db, actor, "approve", person)
+            elif person.status == PersonStatus.DISABLED:
+                self._log(db, actor, "enable", person)
+            person.status = PersonStatus.ACTIVE
+            for client in person.clients:
+                self._switch(client, True)
+            created = self._ensure_access(db, person, actor)
+            return self._access(person, created)
+
+    def disable(self, person_id: int, actor: str) -> None:
+        with self._change() as db:
+            person = self._get(db, person_id)
+            for client in person.clients:
+                self._switch(client, False)
+            person.status = PersonStatus.DISABLED
+            self._log(db, actor, "disable", person)
+
+    def reset(self, person_id: int, actor: str) -> AccessView:
+        with self._change() as db:
+            return self._reset(db, self._get(db, person_id), actor)
+
+    def sync_config_people(self, people: list[tuple[int, str]]) -> None:
+        """People listed in the config repo have access without asking."""
+        with self._change() as db:
+            for telegram_id, name in people:
+                person = db.scalar(select(Person).where(Person.telegram_id == telegram_id))
+                if person is None:
+                    person = Person(
+                        telegram_id=telegram_id, display_name=name, source=Source.CONFIG
+                    )
+                    db.add(person)
+                elif person.status != PersonStatus.PENDING:
+                    continue
+                person.status = PersonStatus.ACTIVE
+                person.access_source = Source.CONFIG
+
+    def import_legacy(self, actor: str) -> ImportView:
+        """Record the clients that exist on the server. Changes nothing there."""
+        imported = known = 0
+        unowned: list[str] = []
+        with self._change() as db:
+            emails = set(db.scalars(select(Client.email)))
+            for remote in self._backend.list_clients():
+                if remote.email in emails or remote.email.startswith(OWN_PREFIX):
+                    known += 1
+                    continue
+                username = _clean_username(remote.email)
+                person = None
+                if username is None or username.lower() == SHARED_LEGACY_NAME:
+                    unowned.append(remote.email)
+                else:
+                    person = self._legacy_owner(db, username, remote.enabled)
+                db.add(
+                    Client(
+                        person=person,
+                        uuid=remote.uuid,
+                        email=remote.email,
+                        kind=ClientKind.LEGACY,
+                        enabled=remote.enabled,
+                        seen_up=remote.up,
+                        seen_down=remote.down,
+                    )
+                )
+                imported += 1
+            db.add(
+                Event(actor=actor, action="import-legacy", subject="vpn", detail=f"{imported} new")
+            )
+        return ImportView(imported=imported, known=known, unowned=unowned)
+
+    def migration(self) -> MigrationView:
+        since = (now() - ACTIVE_WINDOW).date()
+        view = MigrationView(migrated=[], legacy_active=[], idle=[], unowned_legacy={})
+        with Session(self._engine) as db:
+            busy = set(
+                db.scalars(
+                    select(Traffic.client_id)
+                    .where(Traffic.day >= since)
+                    .group_by(Traffic.client_id)
+                    .having(func.sum(Traffic.up_bytes + Traffic.down_bytes) > 0)
+                )
+            )
+            for person in db.scalars(select(Person).where(Person.status == PersonStatus.ACTIVE)):
+                kinds = {c.kind for c in person.clients if c.id in busy}
+                if ClientKind.CURRENT in kinds:
+                    view.migrated.append(label(person))
+                elif ClientKind.LEGACY in kinds:
+                    view.legacy_active.append(label(person))
+                else:
+                    view.idle.append(label(person))
+            for client in db.scalars(select(Client).where(Client.person_id.is_(None))):
+                view.unowned_legacy[client.email] = self._usage(db, [client.id], since=since)
+        return view
+
+    def daily(self, person_id: int, days: int) -> list[DayUsage]:
+        since = (now() - timedelta(days=days - 1)).date()
+        with Session(self._engine) as db:
+            ids = [c.id for c in self._get(db, person_id).clients]
+            rows = db.execute(
+                select(Traffic.day, func.sum(Traffic.up_bytes), func.sum(Traffic.down_bytes))
+                .where(Traffic.client_id.in_(ids), Traffic.day >= since)
+                .group_by(Traffic.day)
+                .order_by(Traffic.day)
+            )
+            return [DayUsage(day=d.isoformat(), up=up, down=down) for d, up, down in rows]
+
+    # Background and public endpoint
+
+    def record_traffic(self) -> int:
+        """Add what each client used since the last poll to today's totals."""
+        # The lock is taken before listing, so a client created meanwhile can't be missed
+        # or counted from a stale list.
+        with self._change() as db:
+            remotes = {c.email: c for c in self._backend.list_clients()}
+            today = now().date()
+            changed = 0
+            for client in db.scalars(select(Client)):
+                remote = remotes.get(client.email)
+                if remote is None:
+                    continue
+                changed += self._add_usage(db, client, remote, today)
+        return changed
+
+    @staticmethod
+    def _add_usage(db: Session, client: Client, remote: BackendClient, today: object) -> int:
+        # A counter that went down was reset on the server: count from zero.
+        up = remote.up - client.seen_up if remote.up >= client.seen_up else remote.up
+        down = remote.down - client.seen_down if remote.down >= client.seen_down else remote.down
+        client.seen_up, client.seen_down = remote.up, remote.down
+        if up == 0 and down == 0:
+            return 0
+        row = insert(Traffic).values(client_id=client.id, day=today, up_bytes=up, down_bytes=down)
+        db.execute(
+            row.on_conflict_do_update(
+                index_elements=[Traffic.client_id, Traffic.day],
+                set_={
+                    "up_bytes": Traffic.up_bytes + row.excluded.up_bytes,
+                    "down_bytes": Traffic.down_bytes + row.excluded.down_bytes,
+                },
+            )
+        )
+        return 1
+
+    def fetch(self, token: str, app: str, hwid_hash: str | None) -> Feed | None:
+        """Look up a subscription token and note the fetch. None: no such token."""
+        with Session(self._engine) as db, db.begin():
+            sub = db.scalar(select(Subscription).where(Subscription.token == token))
+            if sub is None:
+                return None
+            sub.last_fetch_at = now()
+            sub.last_client_app = app[:200]
+            if hwid_hash:
+                row = insert(Device).values(
+                    person_id=sub.person_id, hwid_hash=hwid_hash, first_seen=now(), last_seen=now()
+                )
+                db.execute(
+                    row.on_conflict_do_update(
+                        index_elements=[Device.person_id, Device.hwid_hash],
+                        set_={"last_seen": row.excluded.last_seen},
+                    )
+                )
+            person = sub.person
+            current = self._current(person)
+            active = person.status == PersonStatus.ACTIVE and current is not None
+            return Feed(
+                uuid=current.uuid if active and current else None,
+                month=self._month(db, person),
+            )
+
+    # Helpers; callers hold the lock when they change something
+
+    def _get(self, db: Session, person_id: int) -> Person:
+        person = db.get(Person, person_id)
+        if person is None:
+            raise NotFoundError(f"no person {person_id}")
+        return person
+
+    def _by_telegram(self, db: Session, telegram_id: int) -> Person:
+        person = db.scalar(select(Person).where(Person.telegram_id == telegram_id))
+        if person is None:
+            raise NotFoundError("this Telegram account has no access record")
+        return person
+
+    @staticmethod
+    def _unclaimed_legacy(db: Session, username: str | None) -> Person | None:
+        if username is None:
+            return None
+        return db.scalar(
+            select(Person).where(
+                func.lower(Person.username) == username.lower(),
+                Person.telegram_id.is_(None),
+                Person.source == Source.LEGACY,
+            )
+        )
+
+    def _legacy_owner(self, db: Session, username: str, enabled: bool) -> Person:
+        person = db.scalar(select(Person).where(func.lower(Person.username) == username.lower()))
+        if person is None:
+            person = Person(
+                username=username,
+                source=Source.LEGACY,
+                access_source=Source.LEGACY,
+                # A key that was switched off by hand must not come back by itself.
+                status=PersonStatus.ACTIVE if enabled else PersonStatus.DISABLED,
+            )
+            db.add(person)
+            db.flush()
+        return person
+
+    def _merge(self, db: Session, legacy: Person, person: Person) -> None:
+        """The same human exists twice: by Telegram ID and as an unclaimed old key.
+        Happens when they set or changed their username after first contact."""
+        if legacy.status == PersonStatus.DISABLED or legacy.subscription is not None:
+            return
+        for client in list(legacy.clients):
+            client.person = person
+        db.flush()
+        db.execute(delete(Person).where(Person.id == legacy.id))
+        db.expire(person, ["clients"])
+        if person.status == PersonStatus.PENDING:
+            person.status = PersonStatus.ACTIVE
+            person.access_source = Source.LEGACY
+        self._log(db, f"tg:{person.telegram_id}", "claim-legacy", person)
+
+    @staticmethod
+    def _current(person: Person) -> Client | None:
+        return next((c for c in person.clients if c.kind == ClientKind.CURRENT), None)
+
+    def _ensure_access(self, db: Session, person: Person, actor: str) -> bool:
+        """Create the client and token if missing. The server is changed last, so a
+        failure there leaves nothing in the database."""
+        created = False
+        if person.subscription is None:
+            person.subscription = Subscription(token=secrets.token_urlsafe(16))
+            created = True
+        if self._current(person) is None:
+            tag = OWN_PREFIX + "".join(secrets.choice(_TAG_ALPHABET) for _ in range(8))
+            client = Client(uuid=str(uuid4()), email=tag, kind=ClientKind.CURRENT)
+            person.clients.append(client)
+            self._log(db, actor, "create-client", person)
+            db.flush()
+            self._backend.add_client(client.uuid, client.email)
+            created = True
+        return created
+
+    def _reset(self, db: Session, person: Person, actor: str) -> AccessView:
+        current = self._current(person)
+        if person.status != PersonStatus.ACTIVE or current is None or person.subscription is None:
+            raise ConflictError("there is no active subscription to reset")
+        old, current.uuid = current.uuid, str(uuid4())
+        person.subscription.token = secrets.token_urlsafe(16)
+        person.subscription.rotated_at = now()
+        self._log(db, actor, "reset", person)
+        db.flush()
+        self._backend.replace_uuid(old, current.uuid)
+        return self._access(person, created=True)
+
+    def _switch(self, client: Client, enabled: bool) -> None:
+        if client.enabled != enabled:
+            self._backend.set_enabled(client.uuid, enabled)
+            client.enabled = enabled
+
+    def _access(self, person: Person, created: bool) -> AccessView:
+        url = None
+        if person.status == PersonStatus.ACTIVE and person.subscription is not None:
+            url = f"{self._base}/{person.subscription.token}"
+        return AccessView(
+            status=person.status,
+            url=url,
+            migrating=any(c.kind == ClientKind.LEGACY for c in person.clients),
+            created=created,
+        )
+
+    @staticmethod
+    def _usage(db: Session, client_ids: list[int], since: object) -> Usage:
+        up, down = db.execute(
+            select(
+                func.coalesce(func.sum(Traffic.up_bytes), 0),
+                func.coalesce(func.sum(Traffic.down_bytes), 0),
+            ).where(Traffic.client_id.in_(client_ids), Traffic.day >= since)
+        ).one()
+        return Usage(up=up, down=down)
+
+    def _month(self, db: Session, person: Person) -> Usage:
+        return self._usage(db, [c.id for c in person.clients], now().date().replace(day=1))
+
+    def _view(self, db: Session, person: Person) -> PersonView:
+        sub = person.subscription
+        devices = db.scalar(
+            select(func.count()).select_from(Device).where(Device.person_id == person.id)
+        )
+        return PersonView(
+            id=person.id,
+            telegram_id=person.telegram_id,
+            username=person.username,
+            display_name=person.display_name,
+            source=person.source,
+            status=person.status,
+            access_source=person.access_source,
+            created_at=person.created_at,
+            has_subscription=sub is not None,
+            has_legacy_key=any(c.kind == ClientKind.LEGACY for c in person.clients),
+            month=self._month(db, person),
+            last_fetch_at=sub.last_fetch_at if sub else None,
+            last_client_app=sub.last_client_app if sub else None,
+            devices=devices or 0,
+        )
+
+    @staticmethod
+    def _log(db: Session, actor: str, action: str, person: Person) -> None:
+        db.add(Event(actor=actor, action=action, subject=f"person:{person.id}"))

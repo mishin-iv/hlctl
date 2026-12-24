@@ -1,0 +1,7 @@
+apiVersion: hl/v1
+kind: Node
+name: pi0
+os: linux
+model: rpi5-8gb
+roles: [vpn, apps]
+lan: {ipv4: 192.0.2.10}

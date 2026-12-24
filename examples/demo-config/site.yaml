@@ -1,0 +1,4 @@
+apiVersion: hl/v1
+kind: Site
+domain: example.org
+timezone: UTC

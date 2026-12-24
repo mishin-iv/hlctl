@@ -1,0 +1,160 @@
+"""Models of the files in a config repo. Unknown keys are rejected."""
+
+import re
+from ipaddress import ip_address
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+API_VERSION = "hl/v1"
+
+Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=63)]
+Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+SECRET_PATH = re.compile(r"^kv(/[a-z0-9][a-z0-9-]*)+$")
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class SecretRef(Strict):
+    """A value that lives in the secret store, never in the config repo."""
+
+    ref: str
+
+    @field_validator("ref")
+    @classmethod
+    def _path(cls, value: str) -> str:
+        if not SECRET_PATH.match(value):
+            raise ValueError("must look like kv/<area>/<name>")
+        return value
+
+
+class GenerateSpec(Strict):
+    kind: Literal["path", "token"]
+    length: int = Field(default=32, ge=12, le=128)
+
+
+class Generated(Strict):
+    """A random value that hlctl creates once and keeps in the secret store."""
+
+    generate: GenerateSpec
+
+
+class Document(Strict):
+    apiVersion: Literal["hl/v1"]
+
+
+class Site(Document):
+    kind: Literal["Site"]
+    domain: str
+    timezone: Literal["UTC"] = "UTC"
+
+
+class Lan(Strict):
+    ipv4: str
+
+    @field_validator("ipv4")
+    @classmethod
+    def _ip(cls, value: str) -> str:
+        return str(ip_address(value))
+
+
+class Node(Document):
+    kind: Literal["Node"]
+    name: Name
+    os: Literal["linux"]
+    model: str
+    roles: list[str]
+    lan: Lan
+
+
+class Person(Document):
+    kind: Literal["Person"]
+    name: Name
+    telegram_id: int = Field(gt=0)
+    groups: list[Literal["admins", "vpn"]] = []
+
+
+class ThreexuiConfig(Strict):
+    url: str
+    inbound_id: int = Field(gt=0)
+    login: SecretRef
+    tls_verify: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError("must be an http(s) URL")
+        return value.rstrip("/")
+
+
+class LinkConfig(Strict):
+    """What a client needs to connect. Reality values are secret references."""
+
+    host: str
+    port: int = Field(default=443, gt=0, lt=65536)
+    server_name: str
+    public_key: SecretRef
+    short_id: SecretRef
+    fingerprint: str = "chrome"
+    spider_x: str = "/"
+    flow: str = "xtls-rprx-vision"
+
+
+class VpnServer(Document):
+    kind: Literal["VpnServer"]
+    node: Name
+    backend: Literal["threexui"]
+    threexui: ThreexuiConfig
+    link: LinkConfig
+
+
+class DnsServer(Strict):
+    type: Literal["doh", "dou"]
+    address: str = ""
+    ip: str
+
+    @field_validator("ip")
+    @classmethod
+    def _ip(cls, value: str) -> str:
+        return str(ip_address(value))
+
+
+class HappRouting(Strict):
+    name: str = "Homelab"
+    direct_sites: list[str] = []
+    direct_ip: list[str] = []
+    block_sites: list[str] = []
+    block_ip: list[str] = []
+    remote_dns: DnsServer
+    domestic_dns: DnsServer
+    dns_hosts: dict[str, str] = {}
+
+
+class GeoSums(Strict):
+    geoip: Sha256
+    geosite: Sha256
+
+
+class GeoFiles(Strict):
+    source: Annotated[str, StringConstraints(pattern=r"^[\w.-]+/[\w.-]+$")]
+    version: str = Field(pattern=r"^[\w.-]+$")
+    sha256: GeoSums
+
+
+class Subscription(Document):
+    kind: Literal["Subscription"]
+    prefix: Generated
+    # Happ shows at most 25 characters of a title and 200 of an announcement.
+    title: str = Field(min_length=1, max_length=25)
+    update_interval_hours: int = Field(default=6, ge=1, le=168)
+    support_url: str = ""
+    announce: str = Field(default="", max_length=200)
+    disabled_announce: str = Field(default="Access is disabled.", max_length=200)
+    happ_routing: HappRouting
+    geo_files: GeoFiles

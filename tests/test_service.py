@@ -204,3 +204,15 @@ def test_import_never_reenables_a_disabled_person(service, panel):
     panel.seed("paul", tg="700")
     service.import_legacy("cli")
     assert service.own_access(700).status == "disabled"
+
+
+def test_one_working_key_of_several_is_enough_but_only_at_first_import(service, panel):
+    panel.seed("rita_old", tg="800", enabled=False)
+    panel.seed("rita", tg="800")
+    service.import_legacy("cli")
+    person = service.own_access(800)
+    assert person.status == "active"
+    service.disable(person.id, "cli")
+    panel.seed("rita_third", tg="800")
+    service.import_legacy("cli")
+    assert service.own_access(800).status == "disabled"

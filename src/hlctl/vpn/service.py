@@ -255,6 +255,7 @@ class VpnService:
         """Record the clients that exist on the server. Changes nothing there."""
         imported = known = 0
         unowned: list[str] = []
+        fresh: set[int] = set()
         with self._change() as db:
             emails = set(db.scalars(select(Client.email)))
             for remote in self._backend.list_clients():
@@ -268,9 +269,11 @@ class VpnService:
                     # created it is still a known person and needs no approval.
                     unowned.append(remote.email)
                     if remote.telegram_id is not None:
-                        self._legacy_owner(db, remote.telegram_id, None, remote.enabled)
+                        self._legacy_owner(db, remote.telegram_id, None, remote.enabled, fresh)
                 else:
-                    person = self._legacy_owner(db, remote.telegram_id, username, remote.enabled)
+                    person = self._legacy_owner(
+                        db, remote.telegram_id, username, remote.enabled, fresh
+                    )
                 db.add(
                     Client(
                         person=person,
@@ -415,7 +418,7 @@ class VpnService:
 
     @staticmethod
     def _legacy_owner(
-        db: Session, telegram_id: int | None, username: str | None, enabled: bool
+        db: Session, telegram_id: int | None, username: str | None, enabled: bool, fresh: set[int]
     ) -> Person:
         """Find or create the owner of an old key. The Telegram ID decides when the
         server has one: usernames change and can be taken by someone else."""
@@ -435,11 +438,10 @@ class VpnService:
             )
             db.add(person)
             db.flush()
-        elif enabled and (
-            person.status == PersonStatus.PENDING
-            or (person.source == Source.LEGACY and person.subscription is None)
-        ):
-            # Waiting for approval, or one of several old keys was off: any working key counts.
+            fresh.add(person.id)
+        elif enabled and (person.status == PersonStatus.PENDING or person.id in fresh):
+            # Waiting for approval, or created by this import from a key that was off:
+            # any working key counts. Someone disabled earlier stays disabled.
             person.status = PersonStatus.ACTIVE
             person.access_source = Source.LEGACY
         return person

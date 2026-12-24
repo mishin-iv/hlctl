@@ -145,7 +145,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
     )
 
 
-def write(settings: ApiSettings, path: Path, owner: int | None) -> None:
+def write(settings: Frozen, path: Path, owner: int | None) -> None:
     """Write atomically, readable only by `owner`."""
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.unlink(missing_ok=True)
@@ -157,9 +157,9 @@ def write(settings: ApiSettings, path: Path, owner: int | None) -> None:
     temporary.replace(path)
 
 
-def read(path: Path) -> ApiSettings:
+def read[T: Frozen](path: Path, kind: type[T]) -> T:
     try:
-        return ApiSettings.model_validate_json(path.read_text(encoding="utf-8"))
+        return kind.model_validate_json(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ConfigError(f"{path}: {exc.strerror}") from exc
     except ValidationError as exc:

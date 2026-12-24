@@ -15,15 +15,19 @@ from hlctl.inventory.models import (
     Schedules,
     Site,
     Subscription,
+    TelegramBots,
+    TextsFile,
     VpnServer,
 )
+from hlctl.telegram import texts as telegram_texts
 
 AnyDocument = Annotated[
-    Site | Node | Person | VpnServer | Subscription | Schedules, Field(discriminator="kind")
+    Site | Node | Person | VpnServer | Subscription | Schedules | TelegramBots | TextsFile,
+    Field(discriminator="kind"),
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
 
-FOLDERS = ("nodes", "people", "vpn", "telegram")
+FOLDERS = ("nodes", "people", "vpn", "telegram", "telegram/texts")
 
 
 @dataclass
@@ -34,6 +38,8 @@ class Inventory:
     nodes: list[Node] = field(default_factory=list[Node])
     people: list[Person] = field(default_factory=list[Person])
     schedules: list[ScheduleItem] = field(default_factory=list[ScheduleItem])
+    bots: TelegramBots | None = None
+    texts: dict[str, str] = field(default_factory=dict[str, str])
 
     @property
     def admins(self) -> list[int]:
@@ -98,9 +104,39 @@ def load(root: Path) -> Inventory:
             problems.append(f"VpnServer: node {server.node!r} is not in nodes/")
     if not any("admins" in p.groups for p in people):
         problems.append("people/: at least one person must be in group 'admins'")
+    bots, texts = of(TelegramBots), {t.language: t.texts for t in of(TextsFile)}
+    if len(bots) > 1:
+        problems.append(f"expected at most one TelegramBots, found {len(bots)}")
+    problems += _telegram(bots[0] if bots else None, texts, schedules)
     if problems:
         raise ConfigError("\n".join(problems))
-    return Inventory(sites[0], servers[0], subs[0], nodes, people, schedules)
+    return Inventory(
+        sites[0],
+        servers[0],
+        subs[0],
+        nodes,
+        people,
+        schedules,
+        bots[0] if bots else None,
+        dict(texts[bots[0].language]) if bots else {},
+    )
+
+
+def _telegram(
+    bots: TelegramBots | None, texts: dict[str, dict[str, str]], schedules: list[ScheduleItem]
+) -> list[str]:
+    problems = [
+        f"schedule {s.name!r}: the {s.bot} bot is not in TelegramBots"
+        for s in schedules
+        if bots is None or getattr(bots, s.bot) is None
+    ]
+    if bots is None:
+        return problems
+    if bots.language not in texts:
+        return [*problems, f"TelegramBots: there are no texts in {bots.language!r}"]
+    keys = [s.text for s in schedules]
+    found = telegram_texts.check(texts[bots.language], bots.public is not None, keys)
+    return problems + [f"telegram/texts, {bots.language}: {p}" for p in found]
 
 
 def _duplicates(label: str, values: list[str]) -> list[str]:

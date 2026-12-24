@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import signal
-import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -13,23 +12,14 @@ from aiogram.client.default import DefaultBotProperties
 from hlctl.errors import HlctlError
 from hlctl.telegram.admin_bot import AdminBot
 from hlctl.telegram.client import HlApi
+from hlctl.telegram.health import configured, heartbeat
 from hlctl.telegram.outbox_loop import log, run_outbox
 from hlctl.telegram.public_bot import PublicBot
 from hlctl.telegram.settings import BotSettings, TelegramSettings
 from hlctl.telegram.texts import Texts
 
-MAX_SILENCE = 180
 RESTART_AFTER = 30
 DEFAULTS = DefaultBotProperties(parse_mode="HTML", link_preview_is_disabled=True)
-
-
-def _configured(settings: TelegramSettings) -> dict[str, BotSettings]:
-    bots = {"public": settings.public, "admin": settings.admin}
-    return {name: bot for name, bot in bots.items() if bot is not None}
-
-
-def _heartbeat(folder: Path, name: str) -> Path:
-    return folder / f"hl-telegram-{name}.alive"
 
 
 async def _run_bot(
@@ -58,7 +48,7 @@ async def _run_bot(
             )
         )
         outbox = asyncio.create_task(
-            run_outbox(api, bot.deliver, _heartbeat(alive, name).touch, stop)
+            run_outbox(api, bot.deliver, heartbeat(alive, name).touch, stop)
         )
         stopping = asyncio.create_task(stop.wait())
         await asyncio.wait({polling, outbox, stopping}, return_when=asyncio.FIRST_COMPLETED)
@@ -95,7 +85,7 @@ async def _run(settings: TelegramSettings, alive: Path) -> None:
     for number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(number, stop.set)
     async with asyncio.TaskGroup() as tasks:
-        for name, config in _configured(settings).items():
+        for name, config in configured(settings).items():
             tasks.create_task(_keep_running(name, config, settings, alive, stop))
 
 
@@ -104,14 +94,6 @@ def run(settings: TelegramSettings, alive: Path) -> None:
     # These log every request, and the Bot API has the token in its URLs.
     for name in ("httpx", "httpcore", "aiohttp", "aiogram.event"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    if not _configured(settings):
+    if not configured(settings):
         raise HlctlError("no bot is configured")
     asyncio.run(_run(settings, alive))
-
-
-def check_health(settings: TelegramSettings, alive: Path) -> None:
-    """A bot is healthy if it asked hl-api for messages in the last minutes."""
-    for name in _configured(settings):
-        path = _heartbeat(alive, name)
-        if not path.exists() or time.time() - path.stat().st_mtime > MAX_SILENCE:
-            raise HlctlError(f"the {name} bot has not reached hl-api lately")

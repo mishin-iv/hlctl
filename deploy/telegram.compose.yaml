@@ -19,7 +19,7 @@ services:
       - /var/lib/hl/run/hl-telegram:/run/hl:ro
     healthcheck:
       test: ["CMD", "hlctl", "telegram", "health"]
-      interval: 60s
+      interval: 120s
       timeout: 15s
       start_period: 60s
     logging:

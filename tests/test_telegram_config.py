@@ -7,7 +7,7 @@ import pytest
 from hlctl.api import settings as api_settings
 from hlctl.errors import ConfigError, HlctlError
 from hlctl.inventory.loader import load
-from hlctl.telegram import run, settings
+from hlctl.telegram import health, settings
 from hlctl.telegram.settings import TelegramSettings
 
 TEXTS = "telegram/texts/en.yaml"
@@ -69,11 +69,11 @@ def test_health(config, store, tmp_path):
     built = api_settings.read(tmp_path / "bots.json", TelegramSettings)
     (tmp_path / "hl-telegram-public.alive").touch()
     with pytest.raises(HlctlError, match="admin bot"):
-        run.check_health(built, tmp_path)
+        health.check_health(built, tmp_path)
     admin = tmp_path / "hl-telegram-admin.alive"
     admin.touch()
-    run.check_health(built, tmp_path)
+    health.check_health(built, tmp_path)
     old = time.time() - 600
     os.utime(admin, (old, old))
     with pytest.raises(HlctlError, match="admin bot"):
-        run.check_health(built, tmp_path)
+        health.check_health(built, tmp_path)

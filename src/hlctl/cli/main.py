@@ -155,8 +155,8 @@ def telegram_health(
     settings: Annotated[Path, typer.Option(envvar="HL_TELEGRAM_SETTINGS")],
     alive: Annotated[Path, typer.Option()] = Path("/tmp"),  # noqa: S108
 ) -> None:
-    """Exit with an error if a bot has not reached hl-api and Telegram lately."""
-    from hlctl.telegram.run import check_health
+    """Exit with an error if a bot has not reached hl-api lately."""
+    from hlctl.telegram.health import check_health
     from hlctl.telegram.settings import TelegramSettings
 
     check_health(api_settings.read(settings, TelegramSettings), alive)

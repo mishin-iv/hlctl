@@ -1,0 +1,15 @@
+apiVersion: hl/v1
+kind: VpnServer
+node: pi0
+backend: threexui
+threexui:
+  url: https://127.0.0.1:2053
+  inbound_id: 1
+  login: {ref: kv/platform/threexui/login}   # {"username": "…", "password": "…", "base_path": "/…"}
+  tls_verify: false                          # self-signed certificate, loopback only
+link:
+  host: vpn.example.org
+  port: 443
+  server_name: example.org
+  public_key: {ref: kv/platform/vpn/reality-public-key}
+  short_id: {ref: kv/platform/vpn/reality-short-id}

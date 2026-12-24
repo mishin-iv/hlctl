@@ -1,0 +1,5 @@
+"""hlctl: homelab as code."""
+
+from importlib.metadata import version
+
+__version__ = version("hlctl")

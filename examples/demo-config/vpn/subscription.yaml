@@ -1,0 +1,21 @@
+apiVersion: hl/v1
+kind: Subscription
+prefix: {generate: {kind: path, length: 16}}
+title: Demo VPN
+update_interval_hours: 6
+support_url: https://t.me/example_bot
+announce: ""
+disabled_announce: Access is disabled. Write to the bot.
+happ_routing:
+  name: Demo
+  direct_sites: ["geosite:private"]
+  direct_ip: ["geoip:private"]
+  remote_dns: {type: doh, address: "https://cloudflare-dns.com/dns-query", ip: 1.1.1.1}
+  domestic_dns: {type: doh, address: "https://dns.google/dns-query", ip: 8.8.8.8}
+  dns_hosts: {cloudflare-dns.com: 1.1.1.1, dns.google: 8.8.8.8}
+geo_files:
+  source: Loyalsoldier/v2ray-rules-dat
+  version: "202612232203"
+  sha256:
+    geoip: ccffaf79d3d76e0474ebdf5c9abc33cd6912f68a22898abddf32c8c063f0eeef
+    geosite: 8cd40042c258df361c026216ec8a953ac06f6f01be1adcf433f2100882828886

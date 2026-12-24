@@ -12,14 +12,15 @@ from hlctl.errors import ConfigError, SecretError
 from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, HappRouting
 from hlctl.secrets.store import SecretStore
+from hlctl.telegram.outbox import ScheduleSettings
 from hlctl.vpn.subscription import LinkSettings
 
-Scope = Literal["vpn:self", "vpn:admin"]
+Scope = Literal["vpn:self", "vpn:admin", "telegram:send"]
 
 TOKENS: dict[str, list[Scope]] = {
     "cli": ["vpn:self", "vpn:admin"],
-    "public-bot": ["vpn:self"],
-    "admin-bot": ["vpn:admin"],
+    "public-bot": ["vpn:self", "telegram:send"],
+    "admin-bot": ["vpn:admin", "telegram:send"],
 }
 PREFIX_SECRET = "kv/platform/vpn/subscription-prefix"  # noqa: S105 (a path, not a secret)
 
@@ -73,6 +74,8 @@ class ApiSettings(Frozen):
     link: LinkSettings
     subscription: SubscriptionSettings
     people: list[ConfigPerson]
+    admins: list[int] = []
+    schedules: list[ScheduleSettings] = []
     poll_seconds: int = 300
 
 
@@ -127,6 +130,17 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             ConfigPerson(name=p.name, telegram_id=p.telegram_id)
             for p in inventory.people
             if p.groups
+        ],
+        admins=inventory.admins,
+        schedules=[
+            ScheduleSettings(
+                name=item.name,
+                cron=item.cron,
+                bot=item.bot,
+                recipient=inventory.person(item.to).telegram_id,
+                text=item.text,
+            )
+            for item in inventory.schedules
         ],
     )
 

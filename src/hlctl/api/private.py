@@ -2,6 +2,8 @@
 
 import hashlib
 import hmac
+import time
+from threading import Event
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -13,16 +15,21 @@ from hlctl import __version__
 from hlctl.api.db import PersonStatus
 from hlctl.api.settings import Scope, TokenSettings
 from hlctl.errors import BackendError, ConflictError, HlctlError, NotFoundError
-from hlctl.vpn.service import (
-    AccessView,
-    DayUsage,
-    ImportView,
-    MigrationView,
-    PersonView,
-    VpnService,
+from hlctl.telegram.outbox import Outbox
+from hlctl.telegram.views import (
+    BotName,
+    BroadcastView,
+    Delivery,
+    Message,
+    NewBroadcast,
+    SendBroadcast,
+    TelegramStatus,
 )
+from hlctl.vpn.service import VpnService
+from hlctl.vpn.views import AccessView, DayUsage, ImportView, MigrationView, PersonView
 
 _STATUS: dict[type[Exception], int] = {NotFoundError: 404, ConflictError: 409, BackendError: 502}
+_BOTS: dict[str, BotName] = {"public-bot": "public", "admin-bot": "admin"}
 _bearer = HTTPBearer()
 
 
@@ -61,7 +68,9 @@ class NewPerson(BaseModel):
     username: str | None = Field(default=None, max_length=64)
 
 
-def create_private_app(service: VpnService, tokens: list[TokenSettings]) -> FastAPI:
+def create_private_app(
+    service: VpnService, outbox: Outbox, tokens: list[TokenSettings], stop: Event
+) -> FastAPI:
     app = FastAPI(title="hl-api", version=__version__)
 
     @app.exception_handler(HlctlError)
@@ -71,6 +80,14 @@ def create_private_app(service: VpnService, tokens: list[TokenSettings]) -> Fast
     admin_caller = RequireScope(tokens, "vpn:admin")
     own = [Depends(RequireScope(tokens, "vpn:self"))]
     admin = [Depends(admin_caller)]
+
+    sender = RequireScope(tokens, "telegram:send")
+
+    def calling_bot(client: Annotated[str, Depends(sender)]) -> BotName:
+        """A bot sees and confirms only its own messages."""
+        if client not in _BOTS:
+            raise HTTPException(403, "this token does not belong to a bot")
+        return _BOTS[client]
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
@@ -127,5 +144,40 @@ def create_private_app(service: VpnService, tokens: list[TokenSettings]) -> Fast
     @app.post("/v1/vpn/legacy-import")
     def import_legacy(actor: str = Depends(admin_caller)) -> ImportView:
         return service.import_legacy(actor)
+
+    @app.get("/v1/telegram/outbox")
+    def pending_messages(
+        bot: Annotated[BotName, Depends(calling_bot)],
+        wait: Annotated[int, Query(ge=0, le=25)] = 0,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> list[Message]:
+        """Long poll: answers as soon as there is something to send."""
+        deadline = time.monotonic() + wait
+        while True:
+            messages = outbox.pending(bot, limit)
+            if messages or time.monotonic() >= deadline or stop.wait(1):
+                return messages
+
+    @app.patch("/v1/telegram/outbox/{message_id}", status_code=204)
+    def report(
+        message_id: int, body: Delivery, bot: Annotated[BotName, Depends(calling_bot)]
+    ) -> None:
+        outbox.report(bot, message_id, body)
+
+    @app.get("/v1/telegram/status", dependencies=admin)
+    def telegram_status() -> TelegramStatus:
+        return outbox.status()
+
+    @app.post("/v1/vpn/broadcasts", status_code=201)
+    def draft_broadcast(body: NewBroadcast, actor: str = Depends(admin_caller)) -> BroadcastView:
+        return outbox.draft(body.text, actor)
+
+    @app.get("/v1/vpn/broadcasts/{broadcast_id}", dependencies=admin)
+    def broadcast(broadcast_id: int) -> BroadcastView:
+        return outbox.broadcast(broadcast_id)
+
+    @app.post("/v1/vpn/broadcasts/{broadcast_id}/send", dependencies=admin)
+    def send_broadcast(broadcast_id: int, body: SendBroadcast) -> BroadcastView:
+        return outbox.send(broadcast_id, body.audience)
 
     return app

@@ -1,0 +1,27 @@
+# Both Telegram bots. They reach hl-api on loopback, so they share the host's network.
+name: hl-telegram
+services:
+  hl-telegram:
+    image: ghcr.io/mishin-iv/hlctl:v0.2.0
+    container_name: hl-telegram
+    command: [telegram, run]
+    network_mode: host          # opens no port
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]               # health files
+    restart: unless-stopped
+    mem_limit: 400m
+    environment:
+      HL_TELEGRAM_SETTINGS: /run/hl/bots.json
+    volumes:
+      - /var/lib/hl/run/hl-telegram:/run/hl:ro
+    healthcheck:
+      test: ["CMD", "hlctl", "telegram", "health"]
+      interval: 60s
+      timeout: 15s
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

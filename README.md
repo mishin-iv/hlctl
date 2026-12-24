@@ -2,13 +2,16 @@
 
 Homelab as code. A private config repo describes the server; `hlctl` checks it and runs what it describes.
 
-**v0.1** covers VPN access on top of [3x-ui](https://github.com/MHSanaei/3x-ui) v2.4.11:
+**v0.2** covers VPN access on top of [3x-ui](https://github.com/MHSanaei/3x-ui) v2.4.11:
 
 - every person gets a random key and a personal subscription link, so later changes reach their devices by themselves
 - Happ-compatible subscriptions: title, update interval, monthly traffic, announcements and a routing profile
 - daily traffic per person, last update and number of devices
 - new people wait for an admin's approval; owners of an old key (matched by Telegram ID) switch without one
 - import of the keys that already exist, without touching them
+- a Telegram bot where people get their link, see their traffic and replace a leaked link
+- a Telegram bot for admins: approve people, switch them on and off, write to everyone
+- messages sent at fixed times
 
 Status: early. The API and config format can still change between 0.x releases.
 
@@ -20,6 +23,8 @@ Status: early. The API and config format can still change between 0.x releases.
 | --- | --- | --- |
 | Public | 8090 | Subscriptions and geo files, behind your web server |
 | Private | 8091 | The CLI and bots, with a bearer token per client |
+
+`hl-telegram` is a second container from the same image. It runs both bots and keeps no data: messages wait in hl-api until a bot confirms them, so nothing is lost while the bots are down.
 
 Runtime data lives in SQLite. Settings come from one file that `hlctl api render` builds from the config repo and the local secret store.
 
@@ -47,6 +52,28 @@ hlctl vpn import-legacy
 ```
 
 Then add `deploy/nginx-location.conf` to your site and enable `deploy/hl-api-backup.timer`.
+
+If `docker compose` says the client is newer than the server, set `DOCKER_API_VERSION` to the server's version (`docker version`).
+
+### Telegram bots
+
+`telegram/` in the config repo names the bots, their texts and the scheduled messages. The texts of the public bot are yours, in any language; `hlctl validate` checks them. The admin bot speaks English and answers only people in the group `admins`.
+
+```sh
+install -d -o 10001 -g 10001 -m 700 /var/lib/hl/run/hl-telegram
+hlctl secret set kv/platform/telegram/public-token
+hlctl secret set kv/platform/telegram/admin-token
+hlctl telegram render -c /etc/hl/config --out /var/lib/hl/run/hl-telegram/bots.json --owner 10001
+docker compose -f deploy/telegram.compose.yaml up -d
+```
+
+Telegram gives updates to one program per token. If a token is in use elsewhere, stop that program first, or leave the bot out of `telegram/bots.yaml` for now.
+
+### From v0.1 to v0.2
+
+1. Copy the database: `hlctl api backup`. v0.1 can't open it after the upgrade, so going back means restoring this copy.
+2. Run `hlctl api render` again. It gives the bots permission to fetch their messages.
+3. Start hl-api v0.2, then the bots.
 
 ## Everyday commands
 

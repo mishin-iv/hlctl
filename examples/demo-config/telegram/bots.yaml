@@ -1,0 +1,5 @@
+apiVersion: hl/v1
+kind: TelegramBots
+language: en # telegram/texts/
+public: {token: {ref: kv/platform/telegram/public-token}}
+admin: {token: {ref: kv/platform/telegram/admin-token}}

@@ -255,6 +255,7 @@ class VpnService:
         """Record the clients that exist on the server. Changes nothing there."""
         imported = known = 0
         unowned: list[str] = []
+        fresh: set[int] = set()
         with self._change() as db:
             emails = set(db.scalars(select(Client.email)))
             for remote in self._backend.list_clients():
@@ -264,9 +265,15 @@ class VpnService:
                 username = _clean_username(remote.email)
                 person = None
                 if username is None or username.lower() == SHARED_LEGACY_NAME:
+                    # Many people use this key, so it belongs to nobody. The one who
+                    # created it is still a known person and needs no approval.
                     unowned.append(remote.email)
+                    if remote.telegram_id is not None:
+                        self._legacy_owner(db, remote.telegram_id, None, remote.enabled, fresh)
                 else:
-                    person = self._legacy_owner(db, username, remote.enabled)
+                    person = self._legacy_owner(
+                        db, remote.telegram_id, username, remote.enabled, fresh
+                    )
                 db.add(
                     Client(
                         person=person,
@@ -409,10 +416,20 @@ class VpnService:
             )
         )
 
-    def _legacy_owner(self, db: Session, username: str, enabled: bool) -> Person:
-        person = db.scalar(select(Person).where(func.lower(Person.username) == username.lower()))
+    @staticmethod
+    def _legacy_owner(
+        db: Session, telegram_id: int | None, username: str | None, enabled: bool, fresh: set[int]
+    ) -> Person:
+        """Find or create the owner of an old key. The Telegram ID decides when the
+        server has one: usernames change and can be taken by someone else."""
+        if telegram_id is not None:
+            match = Person.telegram_id == telegram_id
+        else:
+            match = func.lower(Person.username) == (username or "").lower()
+        person = db.scalar(select(Person).where(match))
         if person is None:
             person = Person(
+                telegram_id=telegram_id,
                 username=username,
                 source=Source.LEGACY,
                 access_source=Source.LEGACY,
@@ -421,6 +438,12 @@ class VpnService:
             )
             db.add(person)
             db.flush()
+            fresh.add(person.id)
+        elif enabled and (person.status == PersonStatus.PENDING or person.id in fresh):
+            # Waiting for approval, or created by this import from a key that was off:
+            # any working key counts. Someone disabled earlier stays disabled.
+            person.status = PersonStatus.ACTIVE
+            person.access_source = Source.LEGACY
         return person
 
     def _merge(self, db: Session, legacy: Person, person: Person) -> None:

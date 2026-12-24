@@ -166,3 +166,53 @@ def test_events_hold_no_secrets(service, panel, engine):
     assert "reset" in text
     assert token_of(access) not in text
     assert panel.clients[0]["id"] not in text
+
+
+def test_old_keys_are_matched_by_telegram_id(service, panel):
+    panel.seed("old_name", tg="500")
+    panel.seed("new_name", tg="500", enabled=False)
+    panel.seed("None", tg="501")
+    service.sync_config_people([(502, "admin")])
+    panel.seed("boss", tg="502")
+    result = service.import_legacy("cli")
+    assert (result.imported, result.unowned) == (4, ["None"])
+    assert len(service.people()) == 3
+
+    # Someone else took the old username: they are a stranger.
+    assert service.request_access(999, "old_name", "Thief").status == "pending"
+    # The owner has a new username, or none at all.
+    owner = service.request_access(500, "third_name", "Owner")
+    assert (owner.status, owner.migrating) == ("active", True)
+    assert service.request_access(501, None, "First None").status == "active"
+    assert service.own_access(502).has_legacy_key
+
+    # The shared key doesn't follow the person who created it.
+    service.disable(service.own_access(501).id, "cli")
+    assert panel.by_email("None")["enable"] is True
+
+
+def test_import_lets_a_waiting_owner_in(service, panel):
+    assert service.request_access(600, "olga", "Olga").status == "pending"
+    panel.seed("olga", tg="600")
+    service.import_legacy("cli")
+    assert service.request_access(600, "olga", "Olga").status == "active"
+
+
+def test_import_never_reenables_a_disabled_person(service, panel):
+    service.add_person("Paul", 700, None, "cli")
+    service.disable(service.own_access(700).id, "cli")
+    panel.seed("paul", tg="700")
+    service.import_legacy("cli")
+    assert service.own_access(700).status == "disabled"
+
+
+def test_one_working_key_of_several_is_enough_but_only_at_first_import(service, panel):
+    panel.seed("rita_old", tg="800", enabled=False)
+    panel.seed("rita", tg="800")
+    service.import_legacy("cli")
+    person = service.own_access(800)
+    assert person.status == "active"
+    service.disable(person.id, "cli")
+    panel.seed("rita_third", tg="800")
+    service.import_legacy("cli")
+    assert service.own_access(800).status == "disabled"

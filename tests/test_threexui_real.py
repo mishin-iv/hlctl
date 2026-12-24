@@ -28,7 +28,19 @@ def inbound_id():
     with httpx.Client(base_url=URL) as http:
         login = http.post("/login", data={"username": "admin", "password": "admin"})
         assert login.json()["success"]
-        legacy = {"id": "Old_User", "email": "Old_User", "flow": "", "enable": True}
+        # Shaped like entries written by an older bot: tgId is text, not a number.
+        legacy = {
+            "id": "Old_User",
+            "email": "Old_User",
+            "flow": "",
+            "enable": True,
+            "tgId": "12345",
+            "limitIp": 0,
+            "totalGB": 0,
+            "expiryTime": 0,
+            "subId": "sub",
+            "reset": 0,
+        }
         answer = http.post(
             "/panel/api/inbounds/add",
             json={
@@ -63,6 +75,10 @@ def test_whole_life_of_a_client(inbound_id):
     backend.set_enabled(old, True)
     backend.replace_uuid(old, new)
     assert state()[tag] == (new, True)
+
+    assert {c.telegram_id for c in backend.list_clients()} == {12345, None}
+    backend.set_enabled("Old_User", True)
+    assert state() == {"Old_User": ("Old_User", True), tag: (new, True)}
 
     backend._http.cookies.clear()  # an expired session
     assert len(state()) == 2

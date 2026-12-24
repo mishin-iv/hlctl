@@ -19,6 +19,12 @@ class Login:
     base_path: str = ""
 
 
+def _telegram_id(value: object) -> int | None:
+    """The panel writes a number, older tools wrote text; 0 and "" mean unknown."""
+    text = str(value or "").strip()
+    return int(text) or None if text.isascii() and text.isdigit() else None
+
+
 class ThreexuiBackend:
     def __init__(
         self,
@@ -113,6 +119,7 @@ class ThreexuiBackend:
                     enabled=bool(raw.get("enable", True)),
                     up=int(counters.get("up", 0)),
                     down=int(counters.get("down", 0)),
+                    telegram_id=_telegram_id(raw.get("tgId")),
                 )
             )
         return result

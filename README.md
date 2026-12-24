@@ -7,7 +7,7 @@ Homelab as code. A private config repo describes the server; `hlctl` checks it a
 - every person gets a random key and a personal subscription link, so later changes reach their devices by themselves
 - Happ-compatible subscriptions: title, update interval, monthly traffic, announcements and a routing profile
 - daily traffic per person, last update and number of devices
-- new people wait for an admin's approval; owners of an old key switch without one
+- new people wait for an admin's approval; owners of an old key (matched by Telegram ID) switch without one
 - import of the keys that already exist, without touching them
 
 Status: early. The API and config format can still change between 0.x releases.

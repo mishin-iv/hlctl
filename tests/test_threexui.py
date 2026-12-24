@@ -23,6 +23,14 @@ def test_update_keeps_the_other_fields(backend, panel):
     assert panel.clients[0]["comment"] == "keep me"
 
 
+@pytest.mark.parametrize(
+    ("stored", "expected"), [("123", 123), (123, 123), ("", None), (0, None), ("@x", None)]
+)
+def test_telegram_id_forms(backend, panel, stored, expected):
+    panel.seed("a", tg=stored)
+    assert backend.list_clients()[0].telegram_id == expected
+
+
 def test_errors(backend, panel):
     with pytest.raises(NotFoundError):
         backend.set_enabled("ghost", False)

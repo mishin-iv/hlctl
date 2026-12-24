@@ -12,6 +12,7 @@ from hlctl.api.private import create_private_app
 from hlctl.api.public import create_public_app
 from hlctl.api.settings import ApiSettings
 from hlctl.errors import HlctlError
+from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
 from hlctl.vpn.threexui import Login, ThreexuiBackend
 
@@ -36,6 +37,15 @@ def poll_forever(service: VpnService, seconds: int, stop: Event) -> None:
         stop.wait(seconds)
 
 
+def tick_forever(outbox: Outbox, stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            outbox.tick()
+        except Exception:
+            log.exception("schedules crashed")
+        stop.wait(20)
+
+
 def serve(
     settings: ApiSettings, data_dir: Path, geo_dir: Path, public_port: int, private_port: int
 ) -> None:
@@ -54,7 +64,9 @@ def serve(
         tls_verify=panel.tls_verify,
     )
     sub = settings.subscription
-    service = VpnService(engine, backend, f"{sub.base_url}/{sub.prefix}")
+    service = VpnService(engine, backend, f"{sub.base_url}/{sub.prefix}", settings.admins)
+    outbox = Outbox(engine, settings.admins, settings.schedules)
+    stop = Event()
     service.sync_config_people([(p.telegram_id, p.name) for p in settings.people])
 
     # Subscription tokens are part of the URL, so the public listener has no access log.
@@ -70,14 +82,13 @@ def serve(
     )
     private = uvicorn.Server(
         uvicorn.Config(
-            create_private_app(service, settings.tokens),
+            create_private_app(service, outbox, settings.tokens, stop),
             host=LOOPBACK,
             port=private_port,
             access_log=False,
             log_config=None,
         )
     )
-    stop = Event()
 
     def run_public() -> None:
         try:
@@ -89,6 +100,7 @@ def serve(
     threads = [
         Thread(target=run_public, name="public"),
         Thread(target=poll_forever, args=(service, settings.poll_seconds, stop), name="poller"),
+        Thread(target=tick_forever, args=(outbox, stop), name="schedules"),
     ]
     for thread in threads:
         thread.start()

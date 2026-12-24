@@ -1,18 +1,23 @@
 import json
 import shutil
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
 from fakes import FakePanel
+from fastapi.testclient import TestClient
 
 from hlctl.api import settings as api_settings
 from hlctl.api.db import make_engine, migrate
+from hlctl.api.private import create_private_app
 from hlctl.inventory.loader import load
 from hlctl.secrets.store import SecretStore
+from hlctl.telegram.outbox import Outbox, ScheduleSettings
 from hlctl.vpn.service import VpnService
 from hlctl.vpn.threexui import Login, ThreexuiBackend
 
+ADMIN = 100000001
 DEMO = Path(__file__).parent.parent / "examples" / "demo-config"
 
 
@@ -62,4 +67,27 @@ def engine(tmp_path):
 
 @pytest.fixture
 def service(engine, backend):
-    return VpnService(engine, backend, "https://example.org/pfx")
+    return VpnService(engine, backend, "https://example.org/pfx", [ADMIN])
+
+
+@pytest.fixture
+def outbox(engine):
+    schedule = ScheduleSettings(
+        name="good-morning", cron="0 7 * * *", bot="admin", recipient=55, text="good_morning"
+    )
+    return Outbox(engine, [ADMIN], [schedule])
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Set the time the outbox sees."""
+
+    def set_to(moment):
+        monkeypatch.setattr("hlctl.telegram.outbox.now", lambda: moment)
+
+    return set_to
+
+
+@pytest.fixture
+def private_api(settings, service, outbox):
+    return TestClient(create_private_app(service, outbox, settings.tokens, Event()))

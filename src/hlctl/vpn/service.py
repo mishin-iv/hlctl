@@ -2,14 +2,13 @@
 
 import secrets
 import string
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from threading import RLock
 from uuid import uuid4
 
-from pydantic import BaseModel
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
@@ -27,64 +26,16 @@ from hlctl.api.db import (
     now,
 )
 from hlctl.errors import ConflictError, NotFoundError
+from hlctl.telegram import outbox
 from hlctl.vpn.backend import BackendClient, VpnBackend
+from hlctl.vpn.groups import ACTIVE_WINDOW, migration_groups
+from hlctl.vpn.views import AccessView, DayUsage, ImportView, MigrationView, PersonView, Usage
 
-ACTIVE_WINDOW = timedelta(days=7)
 _TAG_ALPHABET = string.ascii_lowercase + string.digits
 # The old bot stored every user without a Telegram username under this name.
 SHARED_LEGACY_NAME = "none"
 # Names of clients made by hlctl. Telegram usernames can't contain a hyphen.
 OWN_PREFIX = "p-"
-
-
-class Usage(BaseModel):
-    up: int = 0
-    down: int = 0
-
-
-class PersonView(BaseModel):
-    id: int
-    telegram_id: int | None
-    username: str | None
-    display_name: str
-    source: str
-    status: str
-    access_source: str | None
-    created_at: datetime
-    has_subscription: bool
-    has_legacy_key: bool
-    month: Usage
-    last_fetch_at: datetime | None
-    last_client_app: str | None
-    devices: int
-
-
-class AccessView(BaseModel):
-    """Answer to a person asking for their own access."""
-
-    status: str
-    url: str | None = None
-    migrating: bool = False
-    created: bool = False
-
-
-class MigrationView(BaseModel):
-    migrated: list[str]
-    legacy_active: list[str]
-    idle: list[str]
-    unowned_legacy: dict[str, Usage]
-
-
-class ImportView(BaseModel):
-    imported: int
-    known: int
-    unowned: list[str]
-
-
-class DayUsage(BaseModel):
-    day: str
-    up: int
-    down: int
 
 
 @dataclass(frozen=True)
@@ -110,8 +61,15 @@ class VpnService:
     """All changes run under one lock: hl-api is a single process, and a change
     touches both the VPN server and the database."""
 
-    def __init__(self, engine: Engine, backend: VpnBackend, subscription_base: str) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        backend: VpnBackend,
+        subscription_base: str,
+        admins: Sequence[int] = (),
+    ) -> None:
         self._engine = engine
+        self._admins = admins
         self._backend = backend
         self._base = subscription_base.rstrip("/")
         self._lock = RLock()
@@ -139,10 +97,13 @@ class VpnService:
                 db.add(person)
                 db.flush()
                 self._log(db, f"tg:{telegram_id}", "request-access", person)
+                for admin in self._admins:
+                    outbox.put(db, "admin", admin, "access-request", {"person_id": person.id})
             elif legacy is not None and person.status != PersonStatus.DISABLED:
                 self._merge(db, legacy, person)
             person.username = username
             person.display_name = name[:200]
+            person.bot_blocked_at = None
             if person.status != PersonStatus.ACTIVE:
                 return AccessView(status=person.status)
             created = self._ensure_access(db, person, f"tg:{telegram_id}")
@@ -216,6 +177,7 @@ class VpnService:
             if person.status == PersonStatus.PENDING:
                 person.access_source = Source.ADMIN
                 self._log(db, actor, "approve", person)
+                self._tell(db, person, "access-approved")
             elif person.status == PersonStatus.DISABLED:
                 self._log(db, actor, "enable", person)
             person.status = PersonStatus.ACTIVE
@@ -225,12 +187,17 @@ class VpnService:
             return self._access(person, created)
 
     def disable(self, person_id: int, actor: str) -> None:
+        """Switch someone off, or decline a person who is waiting for approval."""
         with self._change() as db:
             person = self._get(db, person_id)
             for client in person.clients:
                 self._switch(client, False)
+            if person.status == PersonStatus.PENDING:
+                self._log(db, actor, "decline", person)
+                self._tell(db, person, "access-declined")
+            else:
+                self._log(db, actor, "disable", person)
             person.status = PersonStatus.DISABLED
-            self._log(db, actor, "disable", person)
 
     def reset(self, person_id: int, actor: str) -> AccessView:
         with self._change() as db:
@@ -295,22 +262,8 @@ class VpnService:
         since = (now() - ACTIVE_WINDOW).date()
         view = MigrationView(migrated=[], legacy_active=[], idle=[], unowned_legacy={})
         with Session(self._engine) as db:
-            busy = set(
-                db.scalars(
-                    select(Traffic.client_id)
-                    .where(Traffic.day >= since)
-                    .group_by(Traffic.client_id)
-                    .having(func.sum(Traffic.up_bytes + Traffic.down_bytes) > 0)
-                )
-            )
-            for person in db.scalars(select(Person).where(Person.status == PersonStatus.ACTIVE)):
-                kinds = {c.kind for c in person.clients if c.id in busy}
-                if ClientKind.CURRENT in kinds:
-                    view.migrated.append(label(person))
-                elif ClientKind.LEGACY in kinds:
-                    view.legacy_active.append(label(person))
-                else:
-                    view.idle.append(label(person))
+            for person, group in migration_groups(db):
+                getattr(view, group).append(label(person))
             for client in db.scalars(select(Client).where(Client.person_id.is_(None))):
                 view.unowned_legacy[client.email] = self._usage(db, [client.id], since=since)
         return view
@@ -544,6 +497,12 @@ class VpnService:
             last_client_app=sub.last_client_app if sub else None,
             devices=devices or 0,
         )
+
+    @staticmethod
+    def _tell(db: Session, person: Person, kind: str) -> None:
+        # No link in the message: the bot asks for it when it delivers.
+        if person.telegram_id is not None:
+            outbox.put(db, "public", person.telegram_id, kind)
 
     @staticmethod
     def _log(db: Session, actor: str, action: str, person: Person) -> None:

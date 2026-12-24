@@ -1,15 +1,18 @@
 """Models of the files in a config repo. Unknown keys are rejected."""
 
 import re
+from datetime import UTC, datetime
 from ipaddress import ip_address
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+from cronsim import CronSim, CronSimError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 API_VERSION = "hl/v1"
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=63)]
+TextKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=63)]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 SECRET_PATH = re.compile(r"^kv(/[a-z0-9][a-z0-9-]*)+$")
@@ -158,3 +161,29 @@ class Subscription(Document):
     disabled_announce: str = Field(default="Access is disabled.", max_length=200)
     happ_routing: HappRouting
     geo_files: GeoFiles
+
+
+class ScheduleItem(Strict):
+    name: Name
+    cron: str
+    bot: Literal["public", "admin"] = "admin"
+    to: Name
+    text: TextKey
+
+    @field_validator("cron")
+    @classmethod
+    def _cron(cls, value: str) -> str:
+        if len(value.split()) != 5:
+            raise ValueError("must have five fields, in UTC")
+        try:
+            next(CronSim(value, datetime.now(UTC)))
+        except (CronSimError, StopIteration):
+            raise ValueError("is not a valid cron expression") from None
+        return value
+
+
+class Schedules(Document):
+    """Messages sent at fixed times. All times are UTC."""
+
+    kind: Literal["Schedules"]
+    items: list[ScheduleItem]

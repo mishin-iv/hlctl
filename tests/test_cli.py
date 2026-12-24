@@ -1,4 +1,5 @@
 import json
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,8 +13,8 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def run(settings, service, store, monkeypatch):
-    app = create_private_app(service, settings.tokens)
+def run(settings, service, outbox, store, monkeypatch):
+    app = create_private_app(service, outbox, settings.tokens, Event())
 
     def connect(self, url, token):
         self._http = TestClient(app, headers={"authorization": f"Bearer {token}"})

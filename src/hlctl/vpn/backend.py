@@ -11,6 +11,7 @@ class BackendClient:
     enabled: bool
     up: int = 0
     down: int = 0
+    telegram_id: int | None = None
 
 
 class VpnBackend(Protocol):

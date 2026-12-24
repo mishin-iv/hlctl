@@ -15,8 +15,11 @@ class FakePanel:
         self.fail_next = False
         self.down = False
 
-    def seed(self, name: str, *, enabled: bool = True, up: int = 0, down: int = 0) -> None:
-        self.clients.append({"id": name, "email": name, "enable": enabled, "flow": "f", "tgId": 0})
+    def seed(
+        self, name: str, *, enabled: bool = True, up: int = 0, down: int = 0, tg: str = ""
+    ) -> None:
+        # The old bot wrote tgId as text.
+        self.clients.append({"id": name, "email": name, "enable": enabled, "flow": "f", "tgId": tg})
         self.traffic[name] = [up, down]
 
     def by_email(self, email: str) -> dict:
@@ -49,7 +52,6 @@ class FakePanel:
         body = json.loads(request.content)
         assert body["id"] == 3
         (client,) = json.loads(body["settings"])["clients"]
-        assert isinstance(client["tgId"], int)
         if action == "addClient":
             if any(c["email"] == client["email"] for c in self.clients):
                 return self._answer(False, "Duplicate email")

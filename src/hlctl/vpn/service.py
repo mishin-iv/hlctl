@@ -264,9 +264,13 @@ class VpnService:
                 username = _clean_username(remote.email)
                 person = None
                 if username is None or username.lower() == SHARED_LEGACY_NAME:
+                    # Many people use this key, so it belongs to nobody. The one who
+                    # created it is still a known person and needs no approval.
                     unowned.append(remote.email)
+                    if remote.telegram_id is not None:
+                        self._legacy_owner(db, remote.telegram_id, None, remote.enabled)
                 else:
-                    person = self._legacy_owner(db, username, remote.enabled)
+                    person = self._legacy_owner(db, remote.telegram_id, username, remote.enabled)
                 db.add(
                     Client(
                         person=person,
@@ -409,10 +413,20 @@ class VpnService:
             )
         )
 
-    def _legacy_owner(self, db: Session, username: str, enabled: bool) -> Person:
-        person = db.scalar(select(Person).where(func.lower(Person.username) == username.lower()))
+    @staticmethod
+    def _legacy_owner(
+        db: Session, telegram_id: int | None, username: str | None, enabled: bool
+    ) -> Person:
+        """Find or create the owner of an old key. The Telegram ID decides when the
+        server has one: usernames change and can be taken by someone else."""
+        if telegram_id is not None:
+            match = Person.telegram_id == telegram_id
+        else:
+            match = func.lower(Person.username) == (username or "").lower()
+        person = db.scalar(select(Person).where(match))
         if person is None:
             person = Person(
+                telegram_id=telegram_id,
                 username=username,
                 source=Source.LEGACY,
                 access_source=Source.LEGACY,
@@ -421,6 +435,13 @@ class VpnService:
             )
             db.add(person)
             db.flush()
+        elif enabled and (
+            person.status == PersonStatus.PENDING
+            or (person.source == Source.LEGACY and person.subscription is None)
+        ):
+            # Waiting for approval, or one of several old keys was off: any working key counts.
+            person.status = PersonStatus.ACTIVE
+            person.access_source = Source.LEGACY
         return person
 
     def _merge(self, db: Session, legacy: Person, person: Person) -> None:

@@ -11,6 +11,7 @@ from hlctl.api import backup as api_backup
 from hlctl.api import settings as api_settings
 from hlctl.cli.client import ApiClient
 from hlctl.errors import HlctlError
+from hlctl.format import size
 from hlctl.inventory.loader import load
 from hlctl.inventory.models import GenerateSpec
 from hlctl.secrets.store import DEFAULT_ROOT, SecretStore
@@ -23,6 +24,8 @@ vpn_app = typer.Typer(no_args_is_help=True, help="VPN people, subscriptions and 
 app.add_typer(secret_app, name="secret")
 app.add_typer(api_app, name="api")
 app.add_typer(vpn_app, name="vpn")
+telegram_app = typer.Typer(no_args_is_help=True, help="Run the Telegram bots.")
+app.add_typer(telegram_app, name="telegram")
 
 ConfigDir = Annotated[
     Path, typer.Option("--config", "-c", envvar="HL_CONFIG", help="Path of the config repo.")
@@ -99,7 +102,13 @@ def api_serve(
     """Run hl-api in the foreground (loopback only)."""
     from hlctl.api.serve import serve
 
-    serve(api_settings.read(settings), data, geo_dir, public_port, private_port)
+    serve(
+        api_settings.read(settings, api_settings.ApiSettings),
+        data,
+        geo_dir,
+        public_port,
+        private_port,
+    )
 
 
 @api_app.command("backup")
@@ -110,6 +119,48 @@ def api_backup_command(
 ) -> None:
     """Copy the live database and keep the newest copies."""
     typer.echo(f"wrote {api_backup.backup(database, to, keep)}")
+
+
+# Telegram
+
+
+@telegram_app.command("render")
+def telegram_render(
+    out: Annotated[Path, typer.Option(help="Settings file to write.")],
+    config: ConfigDir = Path(),
+    secrets: SecretsDir = DEFAULT_ROOT,
+    owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
+) -> None:
+    """Combine config, texts and secrets into the settings file of the bots."""
+    from hlctl.telegram import settings
+
+    api_settings.write(settings.build(load(config), SecretStore(secrets)), out, owner)
+    typer.echo(f"wrote {out}")
+
+
+@telegram_app.command("run")
+def telegram_run(
+    settings: Annotated[Path, typer.Option(envvar="HL_TELEGRAM_SETTINGS")],
+    alive: Annotated[Path, typer.Option(help="Folder for the health files.")] = Path("/tmp"),  # noqa: S108
+) -> None:
+    """Run the configured bots in the foreground."""
+    from hlctl.telegram.run import run
+    from hlctl.telegram.settings import TelegramSettings
+
+    run(api_settings.read(settings, TelegramSettings), alive)
+
+
+@telegram_app.command("health")
+def telegram_health(
+    settings: Annotated[Path, typer.Option(envvar="HL_TELEGRAM_SETTINGS")],
+    alive: Annotated[Path, typer.Option()] = Path("/tmp"),  # noqa: S108
+) -> None:
+    """Exit with an error if a bot has not reached hl-api lately."""
+    from hlctl.telegram.health import check_health
+    from hlctl.telegram.settings import TelegramSettings
+
+    check_health(api_settings.read(settings, TelegramSettings), alive)
+    typer.echo("ok")
 
 
 # VPN
@@ -151,15 +202,6 @@ def _name(person: dict[str, Any]) -> str:
     return f"@{person['username']}" if person["username"] else person["display_name"] or "?"
 
 
-def _size(value: int) -> str:
-    size = float(value)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1000:
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1000
-    return f"{size:.1f} TB"
-
-
 def _show_access(access: dict[str, Any]) -> None:
     typer.echo(access["url"] or f"no subscription (status: {access['status']})")
 
@@ -176,7 +218,7 @@ def vpn_people(
         keys = "+".join(
             k for k, on in (("new", p["has_subscription"]), ("old", p["has_legacy_key"])) if on
         )
-        month = _size(p["month"]["up"] + p["month"]["down"])
+        month = size(p["month"]["up"] + p["month"]["down"])
         typer.echo(f"{p['id']:>4}  {_name(p):<32} {p['status']:<9} {keys or '-':<8} {month:>9}")
 
 
@@ -188,7 +230,7 @@ def vpn_show(ctx: typer.Context, who: Who, days: int = 14) -> None:
     for key, value in person.items():
         typer.echo(f"{key}: {value}")
     for row in api.call("GET", f"/v1/vpn/people/{person['id']}/traffic", params={"days": days}):
-        typer.echo(f"  {row['day']}  up {_size(row['up']):>9}  down {_size(row['down']):>9}")
+        typer.echo(f"  {row['day']}  up {size(row['up']):>9}  down {size(row['down']):>9}")
 
 
 @vpn_app.command("add")
@@ -251,7 +293,7 @@ def vpn_migration(ctx: typer.Context) -> None:
         if key == "legacy_active" and view[key]:
             typer.echo("  " + ", ".join(view[key]))
     for name, usage in view["unowned_legacy"].items():
-        typer.echo(f"Shared old key {name}: {_size(usage['up'] + usage['down'])}")
+        typer.echo(f"Shared old key {name}: {size(usage['up'] + usage['down'])}")
 
 
 @vpn_app.command("import-legacy")

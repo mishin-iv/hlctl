@@ -2,7 +2,7 @@
 name: hl-api
 services:
   hl-api:
-    image: ghcr.io/mishin-iv/hlctl:v0.1.0
+    image: ghcr.io/mishin-iv/hlctl:v0.2.0
     container_name: hl-api
     network_mode: host          # every listener is bound to 127.0.0.1
     user: "10001:10001"

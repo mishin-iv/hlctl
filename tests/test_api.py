@@ -66,16 +66,16 @@ def test_subscription_answer(public, settings, service, panel):
     assert profile["Geoipurl"].endswith(f"/{settings.subscription.prefix}/geo/geoip.dat")
     assert int(profile["LastUpdated"]) > 1_700_000_000
 
-    seen = service.own_access(1)
+    seen = service.own_status(1)
     assert (seen.last_client_app, seen.devices) == ("Happ/3.1", 1)
     public.get(path, headers={"x-hwid": "phone-1"})
     public.get(path, headers={"x-hwid": "tv"})
-    assert service.own_access(1).devices == 2
+    assert service.own_status(1).devices == 2
 
 
 def test_disabled_person_gets_an_empty_list_with_a_message(public, settings, service):
     token = subscribe(service)
-    service.disable(service.own_access(1).id, "cli")
+    service.disable(service.own_status(1).id, "cli")
     answer = public.get(f"/{settings.subscription.prefix}/{token}")
     assert (answer.status_code, answer.text) == (200, "")
     assert answer.headers["announce"] == "Access is disabled. Write to the bot."
@@ -145,7 +145,7 @@ def test_settings_file(settings, store, tmp_path):
     api_settings.write(settings, path, None)
     api_settings.write(settings, path, None)
     assert path.stat().st_mode & 0o777 == 0o400
-    assert api_settings.read(path) == settings
+    assert api_settings.read(path, api_settings.ApiSettings) == settings
     assert store.get(api_settings.token_secret("cli")) not in path.read_text()
 
 

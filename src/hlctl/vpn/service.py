@@ -109,7 +109,12 @@ class VpnService:
             created = self._ensure_access(db, person, f"tg:{telegram_id}")
             return self._access(person, created)
 
-    def own_access(self, telegram_id: int) -> PersonView:
+    def own_access(self, telegram_id: int) -> AccessView:
+        """The current link, without asking for access or changing anything."""
+        with Session(self._engine) as db:
+            return self._access(self._by_telegram(db, telegram_id), created=False)
+
+    def own_status(self, telegram_id: int) -> PersonView:
         with Session(self._engine) as db:
             return self._view(db, self._by_telegram(db, telegram_id))
 

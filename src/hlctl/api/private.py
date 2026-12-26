@@ -12,8 +12,18 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from hlctl import __version__
+from hlctl.agent.views import (
+    AlertView,
+    ApplyResult,
+    ApprovalView,
+    Mute,
+    Report,
+    ReportAnswer,
+    ServerStatus,
+)
 from hlctl.api.db import PersonStatus
 from hlctl.api.settings import Scope, TokenSettings
+from hlctl.api.watch import Watch
 from hlctl.errors import BackendError, ConflictError, HlctlError, NotFoundError
 from hlctl.telegram.outbox import Outbox
 from hlctl.telegram.views import (
@@ -69,7 +79,7 @@ class NewPerson(BaseModel):
 
 
 def create_private_app(
-    service: VpnService, outbox: Outbox, tokens: list[TokenSettings], stop: Event
+    service: VpnService, outbox: Outbox, watch: Watch, tokens: list[TokenSettings], stop: Event
 ) -> FastAPI:
     app = FastAPI(title="hl-api", version=__version__)
 
@@ -183,5 +193,33 @@ def create_private_app(
     @app.post("/v1/vpn/broadcasts/{broadcast_id}/send", dependencies=admin)
     def send_broadcast(broadcast_id: int, body: SendBroadcast) -> BroadcastView:
         return outbox.send(broadcast_id, body.audience)
+
+    agent = [Depends(RequireScope(tokens, "agent"))]
+    agent_admin_caller = RequireScope(tokens, "agent:admin")
+    agent_admin = [Depends(agent_admin_caller)]
+
+    @app.put("/v1/agent/report", dependencies=agent)
+    def agent_report(body: Report) -> ReportAnswer:
+        return watch.report(body)
+
+    @app.post("/v1/agent/results", dependencies=agent, status_code=204)
+    def agent_result(body: ApplyResult) -> None:
+        watch.result(body)
+
+    @app.get("/v1/agent/status", dependencies=agent_admin)
+    def agent_status() -> ServerStatus:
+        return watch.status()
+
+    @app.get("/v1/approvals/{approval_id}", dependencies=agent_admin)
+    def approval(approval_id: int) -> ApprovalView:
+        return watch.approval(approval_id)
+
+    @app.post("/v1/approvals/{approval_id}/approve")
+    def approve(approval_id: int, actor: str = Depends(agent_admin_caller)) -> ApprovalView:
+        return watch.approve(approval_id, actor)
+
+    @app.post("/v1/alerts/{alert_id}/mute", dependencies=agent_admin)
+    def mute(alert_id: int, body: Mute) -> AlertView:
+        return watch.mute(alert_id, body.hours)
 
     return app

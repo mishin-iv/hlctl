@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from hlctl.api import settings as api_settings
 from hlctl.api.db import make_engine, migrate
 from hlctl.api.private import create_private_app
+from hlctl.api.watch import Watch
 from hlctl.inventory.loader import load
 from hlctl.secrets.store import SecretStore
 from hlctl.telegram.outbox import Outbox, ScheduleSettings
@@ -83,11 +84,17 @@ def clock(monkeypatch):
     """Set the time the outbox sees."""
 
     def set_to(moment):
-        monkeypatch.setattr("hlctl.telegram.outbox.now", lambda: moment)
+        for module in ("telegram.outbox", "api.watch"):
+            monkeypatch.setattr(f"hlctl.{module}.now", lambda: moment)
 
     return set_to
 
 
 @pytest.fixture
-def private_api(settings, service, outbox):
-    return TestClient(create_private_app(service, outbox, settings.tokens, Event()))
+def watch(engine):
+    return Watch(engine, [ADMIN])
+
+
+@pytest.fixture
+def private_api(settings, service, outbox, watch):
+    return TestClient(create_private_app(service, outbox, watch, settings.tokens, Event()))

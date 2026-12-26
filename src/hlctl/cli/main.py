@@ -13,6 +13,7 @@ import typer
 from hlctl import __version__
 from hlctl.agent.agent import Agent, Files
 from hlctl.agent.github import GitHub
+from hlctl.agent.monitor import Monitor
 from hlctl.agent.versions import Versions
 from hlctl.api import backup as api_backup
 from hlctl.api import settings as api_settings
@@ -299,7 +300,9 @@ def agent_run(repo: Repo, folder: AgentDir = AGENT_DIR, secrets: SecretsDir = DE
         stop.set()
 
     signal.signal(signal.SIGTERM, end)
-    Agent(_github(repo, secrets), Versions(VERSIONS_DIR), Files(folder)).run(stop)
+    files = Files(folder)
+    monitor = Monitor(files.config, SecretStore(secrets), Docker())
+    Agent(_github(repo, secrets), Versions(VERSIONS_DIR), files, monitor).run(stop)
 
 
 @agent_app.command("check")

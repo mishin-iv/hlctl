@@ -14,7 +14,9 @@ from pydantic import BaseModel, Field, ValidationError
 
 from hlctl import __version__
 from hlctl.agent.github import GitHub
+from hlctl.agent.monitor import Monitor, github_problem
 from hlctl.agent.versions import Result, Versions
+from hlctl.agent.views import ApplyResult, Report, Waiting
 from hlctl.engine.engine import FAILED_AND_UNDONE
 from hlctl.errors import ConfigError, ConflictError, HlctlError
 from hlctl.inventory.models import Lock
@@ -26,20 +28,14 @@ INTERVAL = 60
 ATTEMPTS = 5
 
 
-class Waiting(BaseModel):
-    """A merged change that needs a yes, and what exactly the yes is for."""
-
-    commit: str
-    plan: str
-    text: str
-
-
 class AgentState(BaseModel):
     applied: str | None = None
     waiting: Waiting | None = None
     failed: str | None = None
     attempts: int = 0
     problem: str = ""
+    # Not yet known to hl-api.
+    results: list[ApplyResult] = Field(default_factory=list[ApplyResult])
     # What each open pull request was last planned for.
     planned: dict[int, str] = Field(default_factory=dict[int, str])
 
@@ -99,8 +95,11 @@ class Files:
 
 
 class Agent:
-    def __init__(self, github: GitHub, versions: Versions, files: Files) -> None:
+    def __init__(self, github: GitHub, versions: Versions, files: Files, monitor: Monitor) -> None:
         self._github, self._versions, self._files = github, versions, files
+        self._monitor = monitor
+        self._github_down = 0  # rounds in a row
+        self._answered: Waiting | None = None
         self._state = files.load()
         self._new_version = False
 
@@ -108,14 +107,39 @@ class Agent:
         """Returns when asked to stop, or to be started again as a newer version."""
         log.info("hlctl %s watches %s", __version__, self._github.repo)
         while not stop.is_set() and not self._new_version:
+            hurry = False
             try:
                 self.tick()
+                self._github_down = 0
             except HlctlError as exc:
+                self._github_down += 1
                 log.warning("%s", exc)
             except Exception:
+                self._github_down += 1
                 log.exception("unexpected problem")
+            try:
+                hurry = self.look()
+            except Exception:
+                log.exception("the checks crashed")
             if not self._new_version:
-                stop.wait(INTERVAL)
+                stop.wait(1 if hurry else INTERVAL)
+
+    def look(self) -> bool:
+        """Check the server and report. Returns True if a change was approved just now."""
+        problems = self._monitor.look() + github_problem(self._github_down)
+        state = self._state
+        while state.results and self._monitor.result(state.results[0]):
+            state.results.pop(0)
+            self._files.save(state)
+        report = Report(
+            applied=state.applied, version=__version__, waiting=state.waiting, problems=problems
+        )
+        if self._monitor.report(report).approved and state.waiting:
+            self._files.approve()
+            # Only a new yes is a reason to hurry, not one whose change is being retried.
+            new, self._answered = state.waiting != self._answered, state.waiting
+            return new
+        return False
 
     def tick(self) -> None:
         main = self._github.main()
@@ -195,9 +219,11 @@ class Agent:
         # Saved before anything is reported, so a problem with GitHub can't repeat an apply.
         self._state.applied, self._state.waiting = commit, None
         self._state.failed, self._state.attempts, self._state.problem = None, 0, ""
+        number = json.loads(result.output)["generation"]
+        if number:
+            self._result(commit, True, f"Applied {commit[:7]}: generation {number}.")
         self._files.save(self._state)
         self._keep(folder)
-        number = json.loads(result.output)["generation"]
         done = f"generation {number}" if number else "nothing to change"
         log.info("applied %s: %s", commit[:7], done)
         note = self._update(version)
@@ -208,7 +234,7 @@ class Agent:
         digest = hashlib.sha256(plan.markdown.encode()).hexdigest()
         if self._files.take_approval() == f"{commit} {digest}":
             return True
-        waiting = Waiting(commit=commit, plan=digest, text=plan.markdown)
+        waiting = Waiting(commit=commit, plan=digest, names=_names(plan)[:200], text=plan.markdown)
         if self._state.waiting != waiting:
             self._state.waiting = waiting
             self._files.save(self._state)
@@ -223,9 +249,14 @@ class Agent:
         final = final or self._state.attempts >= ATTEMPTS
         if final:
             self._state.failed, self._state.attempts = commit, 0
+            self._state.waiting = None
+            self._result(commit, False, f"{commit[:7]} was not applied: {problem}")
         self._files.save(self._state)
         if final:
             self._report(commit, "failure", "failed", f"❌ Not applied.\n\n{_block(problem)}")
+
+    def _result(self, commit: str, ok: bool, text: str) -> None:
+        self._state.results.append(ApplyResult(commit=commit, ok=ok, text=text[:2000]))
 
     def _report(self, commit: str, state: str, summary: str, body: str) -> None:
         self._github.status(commit, "hlctl/apply", state, summary)  # pyright: ignore[reportArgumentType]

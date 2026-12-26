@@ -14,12 +14,13 @@ from hlctl.secrets.store import SecretStore
 from hlctl.telegram.outbox import ScheduleSettings
 from hlctl.vpn.subscription import ExtraLink, LinkSettings
 
-Scope = Literal["vpn:self", "vpn:admin", "telegram:send"]
+Scope = Literal["vpn:self", "vpn:admin", "telegram:send", "agent", "agent:admin"]
 
 TOKENS: dict[str, list[Scope]] = {
-    "cli": ["vpn:self", "vpn:admin"],
+    "agent": ["agent"],
+    "cli": ["vpn:self", "vpn:admin", "agent:admin"],
     "public-bot": ["vpn:self", "telegram:send"],
-    "admin-bot": ["vpn:admin", "telegram:send"],
+    "admin-bot": ["vpn:admin", "telegram:send", "agent:admin"],
 }
 PREFIX_SECRET = "kv/platform/vpn/subscription-prefix"  # noqa: S105 (a path, not a secret)
 

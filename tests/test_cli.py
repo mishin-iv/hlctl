@@ -13,8 +13,8 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def run(settings, service, outbox, store, monkeypatch):
-    app = create_private_app(service, outbox, settings.tokens, Event())
+def run(settings, service, outbox, watch, store, monkeypatch):
+    app = create_private_app(service, outbox, watch, settings.tokens, Event())
 
     def connect(self, url, token):
         self._http = TestClient(app, headers={"authorization": f"Bearer {token}"})

@@ -23,6 +23,9 @@ class Container:
     running: bool
     health: str | None  # None without a health check
     started: datetime
+    restarts: int = 0
+    wanted: bool = True  # Docker is told to keep it running
+    id: str = ""
 
 
 class Docker:
@@ -90,6 +93,7 @@ def _container(item: dict[str, Any]) -> Container:
     # Docker writes nanoseconds, which Python can't parse. Seconds are enough.
     started = datetime.fromisoformat(state["StartedAt"][:19] + "+00:00")
     return Container(
+        id=item["Id"],
         name=item["Name"].removeprefix("/"),
         project=labels.get(PROJECT_LABEL),
         config=labels.get(CONFIG_LABEL),
@@ -97,4 +101,6 @@ def _container(item: dict[str, Any]) -> Container:
         running=state["Running"] and not state["Restarting"],
         health=health.get("Status"),
         started=started,
+        restarts=item["RestartCount"],
+        wanted=item["HostConfig"]["RestartPolicy"]["Name"] in ("always", "unless-stopped"),
     )

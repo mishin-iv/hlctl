@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from hlctl.errors import SecretError
 from hlctl.inventory.models import GenerateSpec
+from hlctl.secrets.reality import RealityKey
 from hlctl.secrets.store import SecretStore
 
 PLACEHOLDER = re.compile(r"\{\{(sha256:)?(kv(?:/[a-z0-9][a-z0-9-]*)+)(?:#([a-z_]+)(\?)?)?\}\}")
@@ -29,6 +30,7 @@ class Placeholders(SecretStore):
     def __init__(self) -> None:
         super().__init__(Path("/nonexistent"))
         self.generated: dict[str, GenerateSpec] = {}
+        self.reality_keys: list[str] = []
 
     def get(self, path: str, version: int | None = None) -> str:
         return f"{{{{{path}}}}}"
@@ -40,6 +42,11 @@ class Placeholders(SecretStore):
     def ensure_digest(self, path: str, spec: GenerateSpec) -> str:
         self.generated[path] = spec
         return f"{{{{sha256:{path}}}}}"
+
+    def ensure_reality(self, path: str) -> RealityKey:
+        if path not in self.reality_keys:
+            self.reality_keys.append(path)
+        return self.get_model(path, RealityKey)
 
     def get_model[T: BaseModel](self, path: str, kind: type[T]) -> T:
         fields = {
@@ -57,12 +64,13 @@ def references(text: str) -> set[str]:
 
 
 def fill(text: str, value_of: Callable[[str], str]) -> str:
-    """Replace every placeholder. The text is JSON, so values are escaped for a JSON string."""
+    """Replace every placeholder. The text is JSON, so values are escaped for a JSON string.
+    An empty value stands for a secret that doesn't exist yet."""
 
     def value(match: re.Match[str]) -> str:
         digest, path, field, optional = match.groups()
         result = value_of(path)
-        if field:
+        if field and result:
             result = _field(path, result, field, optional is not None)
         if digest:
             result = hashlib.sha256(result.encode()).hexdigest()

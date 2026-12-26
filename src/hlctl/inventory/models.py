@@ -138,14 +138,22 @@ class LinkConfig(Strict):
     flow: str = "xtls-rprx-vision"
 
 
+class TcpConfig(Strict):
+    """A Reality server in its own container, with its own key. hl-api gives it the people."""
+
+    # Where a visitor without a key ends up: host and port of the real website, with TLS.
+    site: str = Field(pattern=r"^[\w.-]+:\d{1,5}$")
+    # Whether subscriptions use this server's key instead of the one in `link`. Off, the
+    # server runs and can be tried, and nobody is sent to it.
+    listed: bool = False
+
+
 class XhttpConfig(Strict):
     """A separate Xray behind the main port's fallback. hl-api gives it the same people."""
 
     path: SecretRef
     # One more key that belongs to nobody, to phase out a link that was shared.
     shared_uuid: SecretRef | None = None
-    block_sites: list[str] = []
-    block_ip: list[str] = []
 
 
 class ExtraServer(Strict):
@@ -163,7 +171,11 @@ class VpnServer(Document):
     threexui: ThreexuiConfig
     link: LinkConfig
     extra_servers: list[ExtraServer] = []
+    tcp: TcpConfig | None = None
     xhttp: XhttpConfig | None = None
+    # What the servers of hlctl refuse to open. Private addresses are always blocked.
+    block_sites: list[str] = []
+    block_ip: list[str] = []
 
     @model_validator(mode="after")
     def _xhttp_is_set(self) -> Self:

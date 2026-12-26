@@ -14,7 +14,7 @@ from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, GeoFiles
 from hlctl.telegram import settings as telegram_settings
-from hlctl.vpn.xhttp import xray_config
+from hlctl.vpn.xray import tcp_config, xhttp_config
 
 CONTAINER_UID = 10001
 GEO = "/var/lib/hl/geo"
@@ -65,6 +65,7 @@ class Render(Stored):
     projects: list[Project]
     # Secrets that hlctl creates by itself when they are missing.
     generated: dict[str, GenerateSpec] = {}
+    reality_keys: list[str] = []
     geo: GeoFiles | None = None
 
 
@@ -73,15 +74,19 @@ def compose_path(project: str) -> str:
 
 
 def render(inventory: Inventory) -> Render:
-    """Projects come in start order: hl-api gives its people to hl-xhttp and serves the bots."""
+    """Projects come in start order: hl-api gives its people to the VPN servers and serves
+    the bots."""
     if inventory.hlctl_version not in (None, __version__):
         raise ConfigError(
             f"hl.lock asks for hlctl {inventory.hlctl_version}, this is {__version__}"
         )
     store = Placeholders()
     projects: list[Project] = []
+    if inventory.vpn.tcp is not None:
+        settings = tcp_config(inventory.vpn, store)
+        projects.append(_project("hl-tcp", "tcp.json", settings, [GEO], manual=True))
     if inventory.vpn.xhttp is not None:
-        settings = xray_config(inventory.vpn, store)
+        settings = xhttp_config(inventory.vpn, store)
         projects.append(_project("hl-xhttp", "xhttp.json", settings, [GEO], manual=True))
     projects.append(
         _project(
@@ -96,7 +101,10 @@ def render(inventory: Inventory) -> Render:
         settings = telegram_settings.build(inventory, store)
         projects.append(_project("hl-telegram", "bots.json", settings))
     return Render(
-        projects=projects, generated=store.generated, geo=inventory.subscription.geo_files
+        projects=projects,
+        generated=store.generated,
+        reality_keys=store.reality_keys,
+        geo=inventory.subscription.geo_files,
     )
 
 

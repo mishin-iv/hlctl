@@ -96,7 +96,8 @@ class Engine:
         def value_of(path: str) -> str:
             if versions is not None:
                 return self._store.get(path, versions.get(path))
-            if path in render.generated and not self._store.exists(path):
+            created = path in render.generated or path in render.reality_keys
+            if created and not self._store.exists(path):
                 if path not in desired.missing:
                     desired.missing.append(path)
                 return ""
@@ -203,7 +204,10 @@ class Engine:
         # Nothing running is touched until the secrets and images are here.
         if desired.missing:
             for path in desired.missing:
-                self._store.ensure(path, render.generated[path])
+                if path in render.reality_keys:
+                    self._store.ensure_reality(path)
+                else:
+                    self._store.ensure(path, render.generated[path])
             desired = self._fill(render, versions)
         images = _images(render)
         for image in sorted(set(images.values())):

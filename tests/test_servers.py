@@ -38,15 +38,22 @@ def second():
 
 
 @pytest.fixture
-def service(engine, backend, second):
-    return VpnService(engine, backend, "https://example.org/pfx", alternative=second)
+def third():
+    return FakeServer()
+
+
+@pytest.fixture
+def service(engine, backend, second, third):
+    return VpnService(
+        engine, backend, "https://example.org/pfx", servers={"two": second, "three": third}
+    )
 
 
 def own(second):
     return {e: u for e, u in second.present.items() if e != "shared"}
 
 
-def test_same_people_on_both_servers(service, second, panel):
+def test_same_people_on_all_servers(service, second, third, panel):
     panel.seed("legacy")
     service.import_legacy("cli")
     person = service.add_person("Alex", 1, None, "cli")
@@ -59,29 +66,32 @@ def test_same_people_on_both_servers(service, second, panel):
     assert own(second) == {}
     service.activate(person.id, "cli")
     assert len(own(second)) == 1
+    assert own(third) == own(second)
     assert second.present["shared"] == "shared-uuid"
 
 
-def test_traffic_of_both_servers_adds_up(service, second, panel):
+def test_traffic_of_all_servers_adds_up(service, second, third, panel):
     person = service.add_person("Alex", 1, None, "cli")
     email = panel.clients[0]["email"]
     panel.traffic[email] = [10, 20]
     second.used = {email: (1, 2), "shared": (100, 100)}
+    third.used = {email: (100, 200)}
     service.record_traffic()
     service.record_traffic()
     month = service.person(person.id).month
-    assert (month.up, month.down) == (11, 22)
+    assert (month.up, month.down) == (111, 222)
 
 
-def test_second_server_down_and_back(service, second, panel, caplog):
+def test_one_server_down_and_back(service, second, third, panel, caplog):
     second.down = True
     person = service.add_person("Alex", 1, None, "cli")
     panel.traffic[panel.clients[0]["email"]] = [10, 20]
     service.record_traffic()
     assert service.person(person.id).month.up == 10
-    assert caplog.text.count("UNAVAILABLE") == 1
+    assert caplog.text.count("two: Xray API: UNAVAILABLE") == 1
+    assert len(own(third)) == 1
     second.down = False
-    service.sync_alternative()
+    service.sync_servers()
     assert len(own(second)) == 1
 
 

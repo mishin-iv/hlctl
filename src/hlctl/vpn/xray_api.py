@@ -1,7 +1,7 @@
 """People on a plain Xray server, through its management API (gRPC).
 
 Four small messages are needed, so they are encoded here instead of generating code
-from Xray's .proto files. Checked against v26.12.22 by tests/test_xray_real.py."""
+from Xray's .proto files. Checked against v26.6.27 and v26.12.22 by tests/test_xray_real.py."""
 
 from collections.abc import Generator, Iterable, Mapping
 from typing import Protocol
@@ -12,11 +12,14 @@ from hlctl.errors import BackendError
 
 _HANDLER = "/xray.app.proxyman.command.HandlerService/"
 _STATS = "/xray.app.stats.command.StatsService/"
+# gRPC waits longer after each failed try, up to two minutes. People would wait as long
+# after a server comes back, so the delay stays short.
+_RETRY = [("grpc.initial_reconnect_backoff_ms", 500), ("grpc.max_reconnect_backoff_ms", 1000)]
 _VARINT, _I64, _BYTES, _I32 = 0, 1, 2, 5
 
 
-class AlternativeServer(Protocol):
-    """A second VPN server that accepts the same people as the main one."""
+class SyncedServer(Protocol):
+    """A VPN server without a memory of its own: hl-api keeps its people in line."""
 
     def users(self) -> dict[str, str]:
         """UUID by client name."""
@@ -94,9 +97,10 @@ def _typed(name: str, message: bytes) -> bytes:
 
 
 class XrayServer:
-    def __init__(self, target: str, tag: str) -> None:
+    def __init__(self, target: str, tag: str, flow: str = "") -> None:
         self._tag = tag
-        self._channel = grpc.insecure_channel(target)
+        self._flow = flow
+        self._channel = grpc.insecure_channel(target, options=_RETRY)
 
     def close(self) -> None:
         self._channel.close()
@@ -125,7 +129,8 @@ class XrayServer:
         self._call(_HANDLER + "AlterInbound", _field(1, self._tag) + _field(2, typed))
 
     def add(self, email: str, uuid: str) -> None:
-        account = _typed("xray.proxy.vless.Account", _field(1, uuid))
+        fields = _field(1, uuid) + (_field(2, self._flow) if self._flow else b"")
+        account = _typed("xray.proxy.vless.Account", fields)
         self._alter("AddUserOperation", _field(1, _field(2, email) + _field(3, account)))
 
     def remove(self, email: str) -> None:
@@ -148,7 +153,7 @@ def parse_traffic(stats: Iterable[tuple[str, int]]) -> dict[str, tuple[int, int]
     return result
 
 
-def sync(server: AlternativeServer, wanted: Mapping[str, str], prefix: str) -> int:
+def sync(server: SyncedServer, wanted: Mapping[str, str], prefix: str) -> int:
     """Make the server accept exactly the wanted clients. Names without the prefix come
     from its config file and stay."""
     present = {e: u for e, u in server.users().items() if e.startswith(prefix)}

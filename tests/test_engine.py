@@ -255,6 +255,22 @@ def test_removed_project(config, engine, docker, desired, server):
     assert server.read("/srv/hl/platform/hl-telegram/compose.yaml") is None
 
 
+def test_key_of_the_reality_server_is_created_once(config, engine, desired, server, secrets):
+    path = config / "vpn" / "xray.yaml"
+    path.write_text(path.read_text() + "tcp: {site: 'www.example.org:443', listed: true}\n")
+    plan = engine.plan(desired())
+    assert "kv/platform/vpn/reality-tcp" in plan.new_secrets
+    assert plan.manual == ["hl-tcp"]
+    engine.apply(desired())
+    key = json.loads(secrets.get("kv/platform/vpn/reality-tcp"))
+    (inbound,) = json.loads(server.read("/var/lib/hl/run/hl-tcp/tcp.json").data)["inbounds"]
+    assert inbound["streamSettings"]["realitySettings"]["privateKey"] == key["private_key"]
+    link = json.loads(server.read(API).data)["link"]
+    assert (link["public_key"], link["short_id"]) == (key["public_key"], key["short_id"])
+    assert engine.plan(desired()).empty
+    assert key["private_key"] not in engine.generations.last().model_dump_json()
+
+
 def test_rollback_uses_the_old_secrets(config, engine, desired, server, secrets):
     engine.apply(desired())
     first = server.read(API)

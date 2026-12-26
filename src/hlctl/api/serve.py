@@ -16,10 +16,11 @@ from hlctl.errors import HlctlError
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
 from hlctl.vpn.threexui import Login, ThreexuiBackend
-from hlctl.vpn.xhttp import API_TARGET, TAG
+from hlctl.vpn.xray import TCP, XHTTP
 from hlctl.vpn.xray_api import XrayServer
 
 LOOPBACK = "127.0.0.1"
+SYNC_SECONDS = 3
 log = logging.getLogger("hlctl.api")
 
 
@@ -40,7 +41,17 @@ def poll_forever(service: VpnService, seconds: int, stop: Event) -> None:
         stop.wait(seconds)
 
 
-def tick_forever(outbox: Outbox, watch: Watch, service: VpnService, stop: Event) -> None:
+def sync_forever(service: VpnService, stop: Event) -> None:
+    """A VPN server starts empty, so it is filled again soon after a restart."""
+    while not stop.is_set():
+        try:
+            service.sync_servers()
+        except Exception:
+            log.exception("syncing the VPN servers crashed")
+        stop.wait(SYNC_SECONDS)
+
+
+def tick_forever(outbox: Outbox, watch: Watch, stop: Event) -> None:
     while not stop.is_set():
         try:
             outbox.tick()
@@ -50,11 +61,6 @@ def tick_forever(outbox: Outbox, watch: Watch, service: VpnService, stop: Event)
             watch.tick()
         except Exception:
             log.exception("the check of the agent crashed")
-        try:
-            # The second server starts empty, so it is filled again soon after a restart.
-            service.sync_alternative()
-        except Exception:
-            log.exception("syncing the second VPN server crashed")
         stop.wait(20)
 
 
@@ -76,9 +82,13 @@ def serve(
         tls_verify=panel.tls_verify,
     )
     sub = settings.subscription
-    alternative = XrayServer(API_TARGET, TAG) if settings.xhttp else None
+    servers: dict[str, XrayServer] = {}
+    if settings.tcp:
+        servers[TCP.name] = XrayServer(TCP.api_target, TCP.tag, settings.link.flow)
+    if settings.xhttp:
+        servers[XHTTP.name] = XrayServer(XHTTP.api_target, XHTTP.tag)
     base = f"{sub.base_url}/{sub.prefix}"
-    service = VpnService(engine, backend, base, settings.admins, alternative)
+    service = VpnService(engine, backend, base, settings.admins, servers)
     outbox = Outbox(engine, settings.admins, settings.schedules)
     watch = Watch(engine, settings.admins)
     stop = Event()
@@ -115,7 +125,8 @@ def serve(
     threads = [
         Thread(target=run_public, name="public"),
         Thread(target=poll_forever, args=(service, settings.poll_seconds, stop), name="poller"),
-        Thread(target=tick_forever, args=(outbox, watch, service, stop), name="schedules"),
+        Thread(target=tick_forever, args=(outbox, watch, stop), name="schedules"),
+        Thread(target=sync_forever, args=(service, stop), name="sync"),
     ]
     for thread in threads:
         thread.start()
@@ -127,6 +138,6 @@ def serve(
         for thread in threads:
             thread.join(timeout=15)
         backend.close()
-        if alternative is not None:
-            alternative.close()
+        for server in servers.values():
+            server.close()
         engine.dispose()

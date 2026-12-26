@@ -30,6 +30,9 @@ def test_all_problems_are_reported_together(config):
         ("people/alex.yaml", "[admins]", "[]", "at least one person"),
         ("vpn/subscription.yaml", "title: Demo VPN", f"title: {'x' * 26}", "25 characters"),
         ("vpn/xray.yaml", "kv/platform/vpn/reality-short-id", "../../etc/passwd", "kv/<area>"),
+        ("telegram/schedules.yaml", "0 7 * * *", "0 25 * * *", "not a valid cron"),
+        ("telegram/schedules.yaml", "0 7 * * *", "* * * * * *", "five fields"),
+        ("telegram/schedules.yaml", "to: alex", "to: sam", "'sam' is not in people/"),
     ],
 )
 def test_mistakes_are_caught(config, file, old, new, message):

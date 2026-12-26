@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from hlctl.api import settings as api_settings
 from hlctl.api.backup import backup
 from hlctl.api.db import Base
-from hlctl.api.private import create_private_app
 from hlctl.api.public import create_public_app
 from hlctl.errors import HlctlError
 from hlctl.vpn.subscription import header_text
@@ -21,11 +20,6 @@ from hlctl.vpn.subscription import header_text
 def public(settings, engine, service, tmp_path):
     (tmp_path / "geo").mkdir()
     return TestClient(create_public_app(settings, engine, service, tmp_path / "geo"))
-
-
-@pytest.fixture
-def private(settings, service):
-    return TestClient(create_private_app(service, settings.tokens))
 
 
 def auth(store, name):
@@ -117,31 +111,33 @@ def test_last_updated_moves_only_with_the_profile(settings, engine, monkeypatch)
     assert public.routing_link(engine, changed) != first
 
 
-def test_scopes(private, store):
-    assert private.get("/v1/vpn/people").status_code in {401, 403}
-    assert private.get("/v1/vpn/people", headers={"authorization": "Bearer x"}).status_code == 401
+def test_scopes(private_api, store):
+    assert private_api.get("/v1/vpn/people").status_code in {401, 403}
+    assert (
+        private_api.get("/v1/vpn/people", headers={"authorization": "Bearer x"}).status_code == 401
+    )
     for path in ("/v1/vpn/people", "/v1/vpn/migration"):
-        assert private.get(path, headers=auth(store, "public-bot")).status_code == 403
-        assert private.get(path, headers=auth(store, "admin-bot")).status_code == 200
+        assert private_api.get(path, headers=auth(store, "public-bot")).status_code == 403
+        assert private_api.get(path, headers=auth(store, "admin-bot")).status_code == 200
     body = {"telegram_id": 5, "username": "zoe", "name": "Zoe"}
-    assert private.post("/v1/vpn/self", json=body, headers=auth(store, "admin-bot")).is_error
-    answer = private.post("/v1/vpn/self", json=body, headers=auth(store, "public-bot"))
+    assert private_api.post("/v1/vpn/self", json=body, headers=auth(store, "admin-bot")).is_error
+    answer = private_api.post("/v1/vpn/self", json=body, headers=auth(store, "public-bot"))
     assert answer.json()["status"] == "pending"
 
 
-def test_admin_flow_over_http(private, store, panel):
+def test_admin_flow_over_http(private_api, store, panel):
     headers = auth(store, "cli")
-    made = private.post("/v1/vpn/people", json={"name": "Al"}, headers=headers)
+    made = private_api.post("/v1/vpn/people", json={"name": "Al"}, headers=headers)
     assert made.status_code == 201
     base = f"/v1/vpn/people/{made.json()['id']}"
-    url = private.get(base + "/access", headers=headers).json()["url"]
+    url = private_api.get(base + "/access", headers=headers).json()["url"]
     assert url.startswith("https://example.org/pfx/")
-    assert private.post(base + "/reset", headers=headers).json()["url"] != url
-    assert private.post(base + "/disable", headers=headers).status_code == 204
-    assert private.post(base + "/reset", headers=headers).status_code == 409
-    assert private.get("/v1/vpn/people/999", headers=headers).status_code == 404
+    assert private_api.post(base + "/reset", headers=headers).json()["url"] != url
+    assert private_api.post(base + "/disable", headers=headers).status_code == 204
+    assert private_api.post(base + "/reset", headers=headers).status_code == 409
+    assert private_api.get("/v1/vpn/people/999", headers=headers).status_code == 404
     panel.down = True
-    assert private.post(base + "/activate", headers=headers).status_code == 502
+    assert private_api.post(base + "/activate", headers=headers).status_code == 502
 
 
 def test_settings_file(settings, store, tmp_path):

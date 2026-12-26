@@ -1,0 +1,8 @@
+apiVersion: hl/v1
+kind: Schedules
+items:
+  - name: good-morning
+    bot: admin
+    cron: "0 7 * * *" # UTC, always
+    to: alex # a person in people/
+    text: good_morning # a key in telegram/texts/

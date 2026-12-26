@@ -8,14 +8,22 @@ import yaml
 from pydantic import Field, TypeAdapter, ValidationError
 
 from hlctl.errors import ConfigError
-from hlctl.inventory.models import Node, Person, Site, Subscription, VpnServer
+from hlctl.inventory.models import (
+    Node,
+    Person,
+    ScheduleItem,
+    Schedules,
+    Site,
+    Subscription,
+    VpnServer,
+)
 
 AnyDocument = Annotated[
-    Site | Node | Person | VpnServer | Subscription, Field(discriminator="kind")
+    Site | Node | Person | VpnServer | Subscription | Schedules, Field(discriminator="kind")
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
 
-FOLDERS = ("nodes", "people", "vpn")
+FOLDERS = ("nodes", "people", "vpn", "telegram")
 
 
 @dataclass
@@ -25,6 +33,14 @@ class Inventory:
     subscription: Subscription
     nodes: list[Node] = field(default_factory=list[Node])
     people: list[Person] = field(default_factory=list[Person])
+    schedules: list[ScheduleItem] = field(default_factory=list[ScheduleItem])
+
+    @property
+    def admins(self) -> list[int]:
+        return [p.telegram_id for p in self.people if "admins" in p.groups]
+
+    def person(self, name: str) -> Person:
+        return next(p for p in self.people if p.name == name)
 
 
 def _read(path: Path) -> AnyDocument:
@@ -64,6 +80,7 @@ def load(root: Path) -> Inventory:
 
     sites, servers, subs = of(Site), of(VpnServer), of(Subscription)
     nodes, people = of(Node), of(Person)
+    schedules = [item for document in of(Schedules) for item in document.items]
     if problems:
         raise ConfigError("\n".join(problems))
     for label, found in (("Site", sites), ("VpnServer", servers), ("Subscription", subs)):
@@ -72,6 +89,10 @@ def load(root: Path) -> Inventory:
     problems += _duplicates("node name", [n.name for n in nodes])
     problems += _duplicates("person name", [p.name for p in people])
     problems += _duplicates("telegram_id", [str(p.telegram_id) for p in people])
+    problems += _duplicates("schedule name", [s.name for s in schedules])
+    for schedule in schedules:
+        if schedule.to not in {p.name for p in people}:
+            problems.append(f"schedule {schedule.name!r}: {schedule.to!r} is not in people/")
     for server in servers:
         if server.node not in {n.name for n in nodes}:
             problems.append(f"VpnServer: node {server.node!r} is not in nodes/")
@@ -79,7 +100,7 @@ def load(root: Path) -> Inventory:
         problems.append("people/: at least one person must be in group 'admins'")
     if problems:
         raise ConfigError("\n".join(problems))
-    return Inventory(sites[0], servers[0], subs[0], nodes, people)
+    return Inventory(sites[0], servers[0], subs[0], nodes, people, schedules)
 
 
 def _duplicates(label: str, values: list[str]) -> list[str]:

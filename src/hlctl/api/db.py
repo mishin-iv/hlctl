@@ -9,6 +9,7 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     DateTime,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    Text,
     TypeDecorator,
     UniqueConstraint,
     create_engine,
@@ -83,6 +85,8 @@ class Person(Base):
     access_source: Mapped[str | None] = mapped_column(String(16))
     access_until: Mapped[datetime | None] = mapped_column(UtcDateTime)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
+    # Set when Telegram says the person blocked the public bot.
+    bot_blocked_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
     clients: Mapped[list["Client"]] = relationship(back_populates="person")
     subscription: Mapped["Subscription | None"] = relationship(back_populates="person")
@@ -162,6 +166,55 @@ class Event(Base):
     action: Mapped[str] = mapped_column(String(64))
     subject: Mapped[str] = mapped_column(String(64))
     detail: Mapped[str] = mapped_column(String(400), default="")
+
+
+class OutboxState(StrEnum):
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"
+
+
+class OutboxMessage(Base):
+    """One message for one chat, waiting for a bot to deliver it."""
+
+    __tablename__ = "outbox"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bot: Mapped[str] = mapped_column(String(16))
+    recipient: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16), default=OutboxState.PENDING, index=True)
+    attempts: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
+    not_before: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
+    # After this moment the message is pointless and counts as failed.
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    error: Mapped[str] = mapped_column(String(200), default="")
+    broadcast_id: Mapped[int | None] = mapped_column(ForeignKey("broadcast.id"), index=True)
+
+
+class ScheduleRun(Base):
+    """The unique key makes a scheduled message go out once per due time."""
+
+    __tablename__ = "schedule_run"
+    __table_args__ = (UniqueConstraint("schedule", "due_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    schedule: Mapped[str] = mapped_column(String(63))
+    due_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    message_id: Mapped[int] = mapped_column(ForeignKey("outbox.id"))
+
+
+class Broadcast(Base):
+    __tablename__ = "broadcast"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(String(64))
+    audience: Mapped[str | None] = mapped_column(String(16))  # None: still a draft
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
 
 
 class Meta(Base):

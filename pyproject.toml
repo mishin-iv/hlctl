@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20",
+    "cronsim>=2.9",
     "fastapi>=0.168",
     "httpx>=0.29",
     "pydantic>=2.14",

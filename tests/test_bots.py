@@ -10,11 +10,19 @@ from aiogram.methods import SendMessage, SendPhoto
 from aiogram.test import Blueprint, BotTestEnvironment
 from conftest import ADMIN
 
+from hlctl.agent.views import ApplyResult, Problem, Report, Waiting
 from hlctl.api.private import create_private_app
 from hlctl.api.settings import token_secret
+from hlctl.errors import NotFoundError
 from hlctl.inventory.loader import load
 from hlctl.telegram import outbox_loop
-from hlctl.telegram.admin_bot import AdminBot, BroadcastAction, PersonAction
+from hlctl.telegram.admin_bot import (
+    AdminBot,
+    ApprovalAction,
+    BroadcastAction,
+    MuteAction,
+    PersonAction,
+)
 from hlctl.telegram.client import HlApi
 from hlctl.telegram.outbox_loop import attempt, run_outbox
 from hlctl.telegram.public_bot import PublicBot
@@ -36,8 +44,8 @@ def texts(config):
 
 
 @pytest.fixture
-def connect(settings, service, outbox, store):
-    app = create_private_app(service, outbox, settings.tokens, Event())
+def connect(settings, service, outbox, watch, store):
+    app = create_private_app(service, outbox, watch, settings.tokens, Event())
 
     def client(name):
         token = store.get(token_secret(name))
@@ -231,6 +239,51 @@ async def test_scheduled_text_and_failure_notice(admin):
     message = Message(id=2, recipient=ADMIN, kind="schedule-failed", data=data)
     assert (await attempt(admin.hl.deliver, message)).result == "sent"
     assert said(admin, ADMIN)[-1].endswith("good-morning was not delivered: <timeout>")
+
+
+async def test_approval_and_alerts(admin, connect, watch, clock):
+    boss, api = admin.user(ADMIN).in_(ADMIN), connect("admin-bot")
+    waiting = Waiting(
+        commit="abcdef123", plan="p", names="hl-xhttp", text="- **update** `<x>`" * 400
+    )
+    report = Report(version="0.3.0", applied="1234567890", waiting=waiting, problems=[])
+    watch.report(report)
+    assert await flush(admin, api) == ["sent"]
+    assert "It restarts hl-xhttp (commit abcdef1)" in said(admin, ADMIN)[-1]
+    assert buttons(admin, ADMIN) == ["Apply…"]
+    await boss.click(ApprovalAction(do="ask", id=1).pack())
+    assert buttons(admin, ADMIN) == ["Yes, apply", "Not now"]
+    assert not watch.report(report).approved
+    await boss.click(ApprovalAction(do="apply", id=1).pack())
+    assert said(admin, ADMIN)[-1].endswith("Approved. It starts within a minute.")
+    assert watch.report(report).approved
+
+    problem = Problem(key="swap", text="Swap is <90>% full.")
+    watch.result(ApplyResult(commit="abcdef123", ok=True, text="Applied."))
+    watch.report(Report(version="0.3.0", applied="1234567890", problems=[problem]))
+    assert await flush(admin, api) == ["sent", "sent"]
+    assert said(admin, ADMIN)[-2:] == ["✅ Applied.", "⚠️ Swap is <90>% full."]
+    await boss.click(MuteAction(id=1, hours=0).pack())
+    assert "Muted until it is over." in said(admin, ADMIN)[-1]
+    await boss.send("/status")
+    status = said(admin, ADMIN)[-1]
+    assert "hlctl 0.3.0, commit 1234567, checked" in status
+    assert "Swap is <90>% full. (since" in status
+    assert ", muted)" in status
+    watch.report(Report(version="0.3.0", problems=[]))
+    await flush(admin, api)
+    assert said(admin, ADMIN)[-1] == "✅ Over: Swap is <90>% full."
+    with pytest.raises(NotFoundError, match="this alert is over"):
+        await api.mute(1, 1)
+
+
+async def test_status_shows_what_waits(admin, watch):
+    boss = admin.user(ADMIN).in_(ADMIN)
+    waiting = Waiting(commit="abc", plan="p", names="hl-xhttp", text="x")
+    watch.report(Report(version="0.3.0", waiting=waiting, problems=[]))
+    await boss.send("/status")
+    assert "No problems" in said(admin, ADMIN)[-2]
+    assert buttons(admin, ADMIN) == ["Apply…"]
 
 
 async def test_how_failures_are_reported(public):

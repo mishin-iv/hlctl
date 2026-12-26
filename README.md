@@ -61,7 +61,7 @@ These commands need Docker and root.
 
 1. Open a pull request. Within a minute or two the agent comments what it would change on the server.
 2. Merge it. The agent applies it and comments the result. If a service doesn't start, everything goes back and the comment says why.
-3. A change that VPN users would notice waits after the merge, until someone runs `hlctl agent approve` on the server.
+3. A change that VPN users would notice waits after the merge, until an admin approves it in the admin bot, or someone runs `hlctl agent approve` on the server.
 
 The agent asks GitHub once a minute. It opens no port, and GitHub holds no key to the server. It ignores pull requests from forks.
 
@@ -82,6 +82,23 @@ systemctl enable --now hl-agent
 ```
 
 `hlctl agent status` shows what is applied, waiting or failed. `hlctl agent retry` tries a failed change again.
+
+### Alerts
+
+Every minute the agent checks the containers, systemd units, disk, memory, temperature, the site and the subscriptions, and now and then the certificate and changes made by hand. The admin bot writes when something is wrong for a few minutes, repeats it every four hours, and writes again when it is over. Every alert has buttons to mute it. `/status` in the bot shows the same at any time.
+
+If hl-api, the bots or Docker are down, the agent writes to the admins itself. If the agent is silent for 20 minutes, hl-api says so. When the whole server is down, only something outside can tell you: set `heartbeat` to the address of a service that expects regular calls.
+
+An optional `health.yaml` in the config repo changes the limits:
+
+```yaml
+apiVersion: hl/v1
+kind: Health
+disk_percent: 90
+http:
+  wiki: https://wiki.example.com/
+heartbeat: { ref: kv/platform/heartbeat-url }
+```
 
 ## Install on a server
 

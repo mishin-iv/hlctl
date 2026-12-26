@@ -70,6 +70,21 @@ class Lock(Document):
     hlctl: str = Field(pattern=r"^\d+\.\d+\.\d+$")
 
 
+class Health(Document):
+    """`health.yaml`: when the admins hear about the server. Every value has a default."""
+
+    kind: Literal["Health"]
+    # Extra addresses that must answer 200. The site and the subscriptions are always checked.
+    http: dict[Name, str] = {}
+    disk_percent: int = Field(default=85, ge=1, le=100)
+    memory_percent: int = Field(default=92, ge=1, le=100)
+    swap_percent: int = Field(default=75, ge=1, le=100)
+    temperature: int = Field(default=75, ge=30, le=110)
+    certificate_days: int = Field(default=14, ge=1, le=60)
+    # An address called every 5 minutes, so an outside service notices when the server is down.
+    heartbeat: SecretRef | None = None
+
+
 class Lan(Strict):
     ipv4: str
 

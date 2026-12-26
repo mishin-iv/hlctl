@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 from pydantic import TypeAdapter
 
+from hlctl.agent.views import AlertView, ApprovalView, ServerStatus
 from hlctl.errors import BackendError, ConflictError, HlctlError, NotFoundError
 from hlctl.telegram.views import Audience, BroadcastView, Delivery, Message, TelegramStatus
 from hlctl.vpn.views import AccessView, MigrationView, PersonView
@@ -100,6 +101,22 @@ class HlApi:
         return BroadcastView.model_validate_json(
             await self._call("POST", path, json={"audience": audience})
         )
+
+    async def server(self) -> ServerStatus:
+        return ServerStatus.model_validate_json(await self._call("GET", "/v1/agent/status"))
+
+    async def approval(self, approval_id: int) -> ApprovalView:
+        answer = await self._call("GET", f"/v1/approvals/{approval_id}")
+        return ApprovalView.model_validate_json(answer)
+
+    async def approve(self, approval_id: int) -> ApprovalView:
+        answer = await self._call("POST", f"/v1/approvals/{approval_id}/approve")
+        return ApprovalView.model_validate_json(answer)
+
+    async def mute(self, alert_id: int, hours: int | None) -> AlertView:
+        body = {"hours": hours}
+        answer = await self._call("POST", f"/v1/alerts/{alert_id}/mute", json=body)
+        return AlertView.model_validate_json(answer)
 
     # Outbox, both bots
 

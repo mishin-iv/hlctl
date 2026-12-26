@@ -11,6 +11,7 @@ from hlctl.api.db import make_engine, migrate
 from hlctl.api.private import create_private_app
 from hlctl.api.public import create_public_app
 from hlctl.api.settings import ApiSettings
+from hlctl.api.watch import Watch
 from hlctl.errors import HlctlError
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
@@ -39,12 +40,16 @@ def poll_forever(service: VpnService, seconds: int, stop: Event) -> None:
         stop.wait(seconds)
 
 
-def tick_forever(outbox: Outbox, service: VpnService, stop: Event) -> None:
+def tick_forever(outbox: Outbox, watch: Watch, service: VpnService, stop: Event) -> None:
     while not stop.is_set():
         try:
             outbox.tick()
         except Exception:
             log.exception("schedules crashed")
+        try:
+            watch.tick()
+        except Exception:
+            log.exception("the check of the agent crashed")
         try:
             # The second server starts empty, so it is filled again soon after a restart.
             service.sync_alternative()
@@ -75,6 +80,7 @@ def serve(
     base = f"{sub.base_url}/{sub.prefix}"
     service = VpnService(engine, backend, base, settings.admins, alternative)
     outbox = Outbox(engine, settings.admins, settings.schedules)
+    watch = Watch(engine, settings.admins)
     stop = Event()
     service.sync_config_people([(p.telegram_id, p.name) for p in settings.people])
 
@@ -91,7 +97,7 @@ def serve(
     )
     private = uvicorn.Server(
         uvicorn.Config(
-            create_private_app(service, outbox, settings.tokens, stop),
+            create_private_app(service, outbox, watch, settings.tokens, stop),
             host=LOOPBACK,
             port=private_port,
             access_log=False,
@@ -109,7 +115,7 @@ def serve(
     threads = [
         Thread(target=run_public, name="public"),
         Thread(target=poll_forever, args=(service, settings.poll_seconds, stop), name="poller"),
-        Thread(target=tick_forever, args=(outbox, service, stop), name="schedules"),
+        Thread(target=tick_forever, args=(outbox, watch, service, stop), name="schedules"),
     ]
     for thread in threads:
         thread.start()

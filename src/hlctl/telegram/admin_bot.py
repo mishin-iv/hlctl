@@ -19,6 +19,7 @@ from aiogram.types import (
 )
 from aiogram.types import Message as TelegramMessage
 
+from hlctl.agent.views import ApprovalView
 from hlctl.errors import HlctlError, NotFoundError
 from hlctl.format import moment, size
 from hlctl.telegram.client import HlApi
@@ -28,7 +29,7 @@ from hlctl.telegram.views import MAX_BROADCAST, Audience, BroadcastView, Message
 from hlctl.vpn.views import PersonView
 
 COMMANDS = {
-    "status": "People, traffic and message queue",
+    "status": "Server, people, traffic and messages",
     "user": "Find someone; without a name, who is waiting",
     "disable": "Switch someone off",
     "enable": "Switch someone on",
@@ -54,6 +55,16 @@ class BroadcastAction(CallbackData, prefix="b"):
     do: Literal["choose", "ask", "send", "cancel"]
     id: int
     audience: Audience = "all"
+
+
+class ApprovalAction(CallbackData, prefix="a"):
+    do: Literal["show", "ask", "apply"]
+    id: int
+
+
+class MuteAction(CallbackData, prefix="m"):
+    id: int
+    hours: int  # 0: until the problem is gone
 
 
 class Write(StatesGroup):
@@ -107,6 +118,24 @@ def person_buttons(person: PersonView) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[row])
 
 
+def approval_card(approval: ApprovalView) -> str:
+    # Telegram takes 4096 characters. GitHub has the whole plan.
+    text = approval.text.replace("**", "").replace("`", "")
+    short = text[:3000] + ("\n…" if len(text) > 3000 else "")
+    return (
+        f"<b>A change waits for approval</b>\n\nIt restarts {escape(approval.names)}"
+        f" (commit {escape(approval.commit[:7])}).\n\n<pre>{escape(short)}</pre>"
+    )
+
+
+def alert_buttons(alert_id: int) -> InlineKeyboardMarkup:
+    row = [
+        _button("Mute 1 h", MuteAction(id=alert_id, hours=1)),
+        _button("Mute until resolved", MuteAction(id=alert_id, hours=0)),
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=[row])
+
+
 class AdminBot:
     def __init__(self, bot: Bot, api: HlApi, texts: Texts, admins: Sequence[int]) -> None:
         self._bot = bot
@@ -129,10 +158,65 @@ class AdminBot:
                 name, error = escape(message.data["schedule"]), escape(message.data["error"])
                 text = f"The scheduled message <b>{name}</b> was not delivered: {error}"
                 await self._bot.send_message(to, text)
+            case "approval":
+                approval = await self._api.approval(message.data["approval_id"])
+                if approval.state == "waiting":
+                    text, keyboard = self._approval(approval, "show")
+                    await self._bot.send_message(to, text, reply_markup=keyboard)
+            case "apply-result":
+                sign = "✅" if message.data["ok"] else "❌"
+                await self._bot.send_message(to, f"{sign} {escape(message.data['text'])}")
+            case "alert":
+                keyboard = alert_buttons(message.data["alert_id"])
+                text = f"⚠️ {escape(message.data['text'])}"
+                await self._bot.send_message(to, text, reply_markup=keyboard)
+            case "alert-over":
+                await self._bot.send_message(to, f"✅ Over: {escape(message.data['text'])}")
             case "text":
                 await self._bot.send_message(to, self._texts.render(message.data["key"]))
             case kind:
                 raise ValueError(f"unknown message kind {kind!r}")
+
+    # Server
+
+    async def _server(self) -> list[str]:
+        server = await self._api.server()
+        if server.seen_at is None:
+            return []
+        lines = [
+            "<b>Server</b>",
+            f"hlctl {escape(server.version or '?')}, commit {escape((server.applied or '-')[:7])},"
+            f" checked {moment(server.seen_at)}",
+        ]
+        for alert in server.alerts:
+            muted = ", muted" if alert.muted else ""
+            lines.append(f"⚠️ {escape(alert.text)} (since {moment(alert.since)}{muted})")
+        if not server.alerts:
+            lines.append("No problems")
+        return [*lines, ""]
+
+    @staticmethod
+    def _approval(
+        approval: ApprovalView, do: Literal["show", "ask"]
+    ) -> tuple[str, InlineKeyboardMarkup | None]:
+        if approval.state != "waiting":
+            ends = {"approved": "Approved. It starts within a minute.", "gone": "Not waiting now."}
+            return f"{approval_card(approval)}\n\n{ends[approval.state]}", None
+        if do == "show":
+            row = [_button("Apply…", ApprovalAction(do="ask", id=approval.id))]
+            return approval_card(approval), InlineKeyboardMarkup(inline_keyboard=[row])
+        row = [
+            _button("Yes, apply", ApprovalAction(do="apply", id=approval.id)),
+            _button("Not now", ApprovalAction(do="show", id=approval.id)),
+        ]
+        question = f"{approval_card(approval)}\n\nApply it now? Connections there will drop."
+        return question, InlineKeyboardMarkup(inline_keyboard=[row])
+
+    async def _approve(self, action: ApprovalAction) -> tuple[str, InlineKeyboardMarkup | None]:
+        approval = await self._api.approval(action.id)
+        if action.do == "apply" and approval.state == "waiting":
+            approval = await self._api.approve(action.id)
+        return self._approval(approval, "ask" if action.do == "ask" else "show")
 
     # People
 
@@ -141,6 +225,7 @@ class AdminBot:
         telegram = await self._api.telegram_status()
         counts = {s: sum(p.status == s for p in people) for s in ("active", "pending", "disabled")}
         lines = [
+            *await self._server(),
             "<b>VPN</b>",
             f"{counts['active']} active, {counts['pending']} waiting, "
             f"{counts['disabled']} disabled",
@@ -279,6 +364,10 @@ class AdminBot:
         @router.message(Command("status"))
         async def status(message: TelegramMessage) -> None:
             await message.answer(await self._status())
+            waiting = (await self._api.server()).approval
+            if waiting is not None:
+                text, keyboard = self._approval(waiting, "show")
+                await message.answer(text, reply_markup=keyboard)
 
         @router.message(Command("user"))
         async def user(message: TelegramMessage, command: CommandObject) -> None:
@@ -339,6 +428,18 @@ class AdminBot:
         async def person_button(query: CallbackQuery, callback_data: PersonAction) -> None:
             await query.answer()
             await self._replace(query, *await self._act(callback_data))
+
+        @router.callback_query(ApprovalAction.filter())
+        async def approval_button(query: CallbackQuery, callback_data: ApprovalAction) -> None:
+            await query.answer()
+            await self._replace(query, *await self._approve(callback_data))
+
+        @router.callback_query(MuteAction.filter())
+        async def mute_button(query: CallbackQuery, callback_data: MuteAction) -> None:
+            await query.answer()
+            alert = await self._api.mute(callback_data.id, callback_data.hours or None)
+            how = "for 1 h" if callback_data.hours else "until it is over"
+            await self._replace(query, f"⚠️ {escape(alert.text)}\n\nMuted {how}.", None)
 
         @router.callback_query(BroadcastAction.filter())
         async def broadcast_button(query: CallbackQuery, callback_data: BroadcastAction) -> None:

@@ -12,6 +12,7 @@ from hlctl.agent import versions as versions_module
 from hlctl.agent.agent import ATTEMPTS, Agent, Files
 from hlctl.agent.github import GitHub
 from hlctl.agent.versions import Result, Versions
+from hlctl.agent.views import ReportAnswer
 from hlctl.cli import main as cli
 from hlctl.errors import ConflictError, HlctlError
 
@@ -88,6 +89,24 @@ class FakeGitHub:
         return "\n".join(self.comments.get(number, {}).values())
 
 
+class FakeMonitor:
+    def __init__(self):
+        self.problems, self.reports, self.results = [], [], []
+        self.approved, self.api = False, True
+
+    def look(self):
+        return self.problems
+
+    def report(self, report):
+        self.reports.append(report)
+        return ReportAnswer(approved=self.approved)
+
+    def result(self, result):
+        if self.api:
+            self.results.append(result.text)
+        return self.api
+
+
 class FakeVersions:
     def __init__(self):
         self.plan, self.calls, self.switched = CHANGE, [], None
@@ -126,8 +145,15 @@ def files(tmp_path):
 
 
 @pytest.fixture
-def start(github, versions, files):
-    return lambda: Agent(GitHub(REPO, "token", httpx.MockTransport(github)), versions, files)
+def monitor():
+    return FakeMonitor()
+
+
+@pytest.fixture
+def start(github, versions, files, monitor):
+    return lambda: Agent(
+        GitHub(REPO, "token", httpx.MockTransport(github)), versions, files, monitor
+    )
 
 
 @pytest.fixture
@@ -216,6 +242,47 @@ def test_vpn_change_waits_for_a_yes(agent, github, versions, files):
     assert versions.applies == 1
     with pytest.raises(ConflictError):
         files.approve()
+
+
+def test_a_yes_from_the_bot(agent, versions, github, monitor):
+    versions.plan = VPN
+    github.main = "m2"
+    agent.tick()
+    assert agent.look() is False
+    assert monitor.reports[-1].waiting.names == "hl-xhttp"
+    monitor.approved = True
+    assert agent.look() is True  # goes on at once
+    versions.apply = Result(1, "", "error: timeout")
+    agent.tick()
+    assert versions.applies == 1
+    assert agent.look() is False  # tried again, but not in a hurry
+    versions.apply = Result(3, "", "error: broken; the server is back as it was")
+    agent.tick()
+    monitor.reports.clear()
+    agent.look()
+    assert monitor.reports[-1].waiting is None
+    assert monitor.results[-1] == "m2 was not applied: broken; the server is back as it was"
+
+
+def test_results_wait_for_hl_api(agent, start, github, monitor):
+    agent.look()
+    monitor.api, monitor.results = False, []
+    for commit in ("m2", "m3"):
+        github.main = commit
+        agent.tick()
+        agent.look()
+    monitor.api = True
+    start().look()
+    assert monitor.results == ["Applied m2: generation 7.", "Applied m3: generation 7."]
+
+
+def test_long_github_outage_is_reported(agent, github, monitor):
+    github.down, rounds = True, []
+    stop = Event()
+    stop.wait = lambda _: rounds.append(1) or (len(rounds) == 16 and stop.set())
+    agent.run(stop)
+    counts = [len(r.problems) for r in monitor.reports]
+    assert counts == [0] * 14 + [1, 1]
 
 
 def test_undone_change_is_not_tried_again(agent, github, versions, files):

@@ -9,6 +9,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from hlctl.errors import ConfigError
 from hlctl.inventory.models import (
+    Health,
     Lock,
     Node,
     Person,
@@ -23,7 +24,16 @@ from hlctl.inventory.models import (
 from hlctl.telegram import texts as telegram_texts
 
 AnyDocument = Annotated[
-    Site | Lock | Node | Person | VpnServer | Subscription | Schedules | TelegramBots | TextsFile,
+    Site
+    | Lock
+    | Health
+    | Node
+    | Person
+    | VpnServer
+    | Subscription
+    | Schedules
+    | TelegramBots
+    | TextsFile,
     Field(discriminator="kind"),
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
@@ -42,6 +52,7 @@ class Inventory:
     bots: TelegramBots | None = None
     texts: dict[str, str] = field(default_factory=dict[str, str])
     hlctl_version: str | None = None
+    health: Health = field(default_factory=lambda: Health(apiVersion="hl/v1", kind="Health"))
 
     @property
     def admins(self) -> list[int]:
@@ -71,7 +82,7 @@ def load(root: Path) -> Inventory:
     site_file = root / "site.yaml"
     if not site_file.is_file():
         raise ConfigError(f"{site_file}: not found")
-    files = [site_file, *root.glob("hl.lock")]
+    files = [site_file, *root.glob("hl.lock"), *root.glob("health.yaml")]
     for folder in FOLDERS:
         files += sorted((root / folder).glob("*.yaml"))
 
@@ -122,6 +133,7 @@ def load(root: Path) -> Inventory:
         bots[0] if bots else None,
         dict(texts[bots[0].language]) if bots else {},
         next((lock.hlctl for lock in of(Lock)), None),
+        *of(Health)[:1],
     )
 
 

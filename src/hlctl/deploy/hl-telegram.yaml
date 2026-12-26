@@ -2,7 +2,7 @@
 name: hl-telegram
 services:
   hl-telegram:
-    image: ghcr.io/mishin-iv/hlctl:v0.3.0
+    image: ghcr.io/mishin-iv/hlctl:v0.4.0
     container_name: hl-telegram
     command: [telegram, run]
     network_mode: host          # opens no port

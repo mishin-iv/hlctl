@@ -11,6 +11,7 @@ from hlctl.errors import ConfigError
 from hlctl.inventory.models import (
     Health,
     Lock,
+    Monitoring,
     Node,
     Person,
     ScheduleItem,
@@ -29,6 +30,7 @@ AnyDocument = Annotated[
     | Lock
     | Health
     | Web
+    | Monitoring
     | Node
     | Person
     | VpnServer
@@ -40,6 +42,7 @@ AnyDocument = Annotated[
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
 
+OPTIONAL = ("hl.lock", "health.yaml", "web.yaml", "monitoring.yaml")
 FOLDERS = ("nodes", "people", "vpn", "telegram", "telegram/texts")
 
 
@@ -56,6 +59,12 @@ class Inventory:
     hlctl_version: str | None = None
     health: Health = field(default_factory=lambda: Health(apiVersion="hl/v1", kind="Health"))
     web: Web | None = None
+    monitoring: Monitoring | None = None
+
+    @property
+    def observed(self) -> bool:
+        """Somebody looks at the services, so the agent collects their state."""
+        return self.web is not None or self.monitoring is not None
 
     @property
     def admins(self) -> list[int]:
@@ -85,7 +94,7 @@ def load(root: Path) -> Inventory:
     site_file = root / "site.yaml"
     if not site_file.is_file():
         raise ConfigError(f"{site_file}: not found")
-    files = [site_file, *root.glob("hl.lock"), *root.glob("health.yaml"), *root.glob("web.yaml")]
+    files = [site_file, *(p for n in OPTIONAL for p in root.glob(n))]
     for folder in FOLDERS:
         files += sorted((root / folder).glob("*.yaml"))
 
@@ -138,6 +147,7 @@ def load(root: Path) -> Inventory:
         next((lock.hlctl for lock in of(Lock)), None),
         *of(Health)[:1],
         web=next(iter(of(Web)), None),
+        monitoring=next(iter(of(Monitoring)), None),
     )
 
 

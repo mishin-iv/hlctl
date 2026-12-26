@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.5.0; dir=/var/lib/hl/hlctl
+v=0.6.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -154,6 +154,20 @@ The container `hl-web` needs the agent, listens on 127.0.0.1:8095 and has no log
 ssh -L 8095:127.0.0.1:8095 server    # then http://localhost:8095
 ```
 
+### Metrics and dashboards
+
+A `monitoring.yaml` starts VictoriaMetrics, node_exporter and Grafana with three dashboards: the server, its services and the VPN (traffic by person and by server).
+
+```yaml
+apiVersion: hl/v1
+kind: Monitoring
+retention_days: 90
+```
+
+hl-api publishes what it and the agent know at `/metrics`, with a token of its own. The dashboards are part of hlctl, so they change with its version; make your own in Grafana as its admin (`hlctl secret get kv/platform/grafana/admin-password`).
+
+Everything listens on 127.0.0.1. Who can reach Grafana may look at everything, including the names of people, so open it like the web interface: `ssh -L 8095:127.0.0.1:8095 -L 3000:127.0.0.1:3000 server`. With `grafana: http://localhost:3000` in `web.yaml`, the web interface links to the dashboards.
+
 ### Extra servers
 
 `extra_servers` in `vpn/xray.yaml` adds entries to every subscription, for example with another TLS fingerprint. An entry with `transport: xhttp` gets through some mobile networks that break the normal handshake. It needs the `xhttp` section and a second container:
@@ -212,6 +226,10 @@ Try the new server first, then set `listed: true`. Apps pick the new key up at t
 ### From v0.4 to v0.5
 
 Nothing to do. Add `web.yaml` when you want the web interface.
+
+### From v0.5 to v0.6
+
+Nothing to do. Add `monitoring.yaml` when you want metrics. It needs about 500 MB of memory.
 
 ## Everyday commands
 

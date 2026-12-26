@@ -5,7 +5,7 @@ from hlctl.api.views import Overview
 from hlctl.api.watch import Watch
 from hlctl.format import ago
 from hlctl.telegram.outbox import Outbox
-from hlctl.vpn.service import VpnService
+from hlctl.vpn.service import PANEL, VpnService
 from hlctl.vpn.views import PersonView
 from hlctl.vpn.xray import TCP, XHTTP
 
@@ -45,7 +45,7 @@ def _notes(people: list[PersonView], outbox: Outbox) -> dict[str, str]:
         "hl-telegram": messages,
         TCP.name: new,
         XHTTP.name: new,
-        "3x-ui": f"{old} with an old key",
+        PANEL: f"{old} with an old key",
     }
 
 

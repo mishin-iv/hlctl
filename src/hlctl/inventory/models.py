@@ -92,6 +92,15 @@ class Web(Document):
     # What to call the containers and systemd services (`x.service`), in this order.
     # Containers that are not listed come last, under their own name.
     services: dict[str, str] = {}
+    # Where the reader's browser finds Grafana. Adds links to its dashboards.
+    grafana: str | None = Field(default=None, pattern=r"^https?://[\w.:-]+$")
+
+
+class Monitoring(Document):
+    """`monitoring.yaml`: turns on the metrics and their dashboards."""
+
+    kind: Literal["Monitoring"]
+    retention_days: int = Field(default=90, ge=1, le=1000)
 
 
 class Lan(Strict):

@@ -57,7 +57,8 @@ def create_app(settings: WebSettings, api: ApiClient | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=static), name="static")
 
     def page(request: Request, name: str, status: int = 200, **values: Any) -> Response:
-        context: dict[str, Any] = {"version": __version__, "ago": _ago, **values}
+        context: dict[str, Any] = {"version": __version__, "ago": _ago, "grafana": settings.grafana}
+        context |= values
         return templates.TemplateResponse(request, name, context, status)
 
     @app.middleware("http")

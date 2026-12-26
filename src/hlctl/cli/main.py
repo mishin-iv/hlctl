@@ -22,7 +22,7 @@ from hlctl.engine.docker import Docker
 from hlctl.engine.engine import Engine
 from hlctl.engine.generations import Generation
 from hlctl.engine.render import render
-from hlctl.errors import HlctlError
+from hlctl.errors import ConfigError, HlctlError
 from hlctl.format import size
 from hlctl.inventory.loader import load
 from hlctl.inventory.models import GenerateSpec
@@ -283,13 +283,17 @@ def telegram_health(
 @web_app.command("render")
 def web_render(
     out: Annotated[Path, typer.Option(help="Settings file to write.")],
+    config: ConfigDir = Path(),
     secrets: SecretsDir = DEFAULT_ROOT,
     owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
 ) -> None:
     """Write the settings file of the web interface."""
     from hlctl.web import settings
 
-    api_settings.write(settings.build(SecretStore(secrets)), out, owner)
+    web = load(config).web
+    if web is None:
+        raise ConfigError("there is no web.yaml in the config")
+    api_settings.write(settings.build(web, SecretStore(secrets)), out, owner)
     typer.echo(f"wrote {out}")
 
 

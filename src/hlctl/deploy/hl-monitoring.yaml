@@ -1,0 +1,106 @@
+# Metrics and dashboards. Everything listens on 127.0.0.1 and has no login of its own, except
+# for changing Grafana, so none of these ports may be opened to a network.
+name: hl-monitoring
+services:
+  hl-victoria:
+    image: docker.io/victoriametrics/victoria-metrics:v1.159.0
+    container_name: hl-victoria
+    # hlctl adds -retentionPeriod.
+    command:
+      - -httpListenAddr=127.0.0.1:8428
+      - -storageDataPath=/data
+      - -promscrape.config=/run/hl/scrape.yaml
+      - -memory.allowedBytes=128MB
+      - -storage.minFreeDiskSpaceBytes=2GB
+      - -selfScrapeInterval=0
+    environment: {GOMEMLIMIT: 256MiB}
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - /var/lib/hl/run/hl-monitoring/victoria:/run/hl:ro
+      - /var/lib/hl/victoria:/data
+    logging: &logging
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
+  hl-node-exporter:
+    image: docker.io/prom/node-exporter:v1.13.1
+    container_name: hl-node-exporter
+    command:
+      - --web.listen-address=127.0.0.1:9100
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.cpufreq
+      - --collector.diskstats
+      - --collector.filesystem
+      - --collector.hwmon
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.pressure
+      - --collector.stat
+      - --collector.thermal_zone
+      - --collector.time
+      - --collector.vmstat
+      - --collector.netdev.device-exclude=^(veth|br-|docker).*
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker)($|/)
+    environment: {GOMAXPROCS: "1"}
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    logging: *logging
+  hl-grafana:
+    image: docker.io/grafana/grafana:13.4.1
+    container_name: hl-grafana
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      # A foreign page can't use a visitor's browser to read this one under another name.
+      GF_SERVER_DOMAIN: localhost
+      GF_SERVER_ENFORCE_DOMAIN: "true"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/hl/admin-password
+      # Everyone who can reach the port may look. Only the admin may change anything.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_PATHS_PROVISIONING: /run/hl/provisioning
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /run/hl/dashboards/hl-server.json
+      # It stays quiet: no usage reports, no update checks, no plugins from the internet.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      # hlctl watches the server and writes to the admins.
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_LOG_MODE: console
+      GF_LOG_LEVEL: warn
+      GOMEMLIMIT: 400MiB
+    volumes:
+      - /var/lib/hl/run/hl-monitoring/grafana:/run/hl:ro
+      - /var/lib/hl/grafana:/var/lib/grafana
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "--header", "Host: localhost:3000", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+    logging: *logging

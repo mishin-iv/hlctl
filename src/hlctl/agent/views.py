@@ -31,6 +31,8 @@ class ServiceView(BaseModel):
     state: str
     since: datetime | None = None
     memory: int | None = None
+    cpu: float | None = None  # seconds of processor time since it started
+    restarts: int = 0
     note: str = ""
 
 

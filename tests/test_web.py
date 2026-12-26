@@ -141,6 +141,18 @@ def test_only_known_host_names_and_no_scripts(web):
     assert web.get("/static/style.css").status_code == 200
 
 
+def test_links_to_grafana(private_api):
+    def call(method, path, **kwargs):
+        services = [ServiceView(id="hl-api", name="VPN links", up=True, state="Up")]
+        server = {"seen_at": None}
+        return {"server": server, "services": services, "host": None, "traffic": [], "events": []}
+
+    settings = WebSettings(api_token=SecretStr("x"), grafana="http://localhost:3000")
+    app = create_app(settings, SimpleNamespace(call=call))
+    text = TestClient(app, base_url="http://localhost").get("/").text
+    assert 'href="http://localhost:3000/d/hl-services?var-service=hl-api"' in text
+
+
 def test_hl_api_is_down():
     def call(*_, **__):
         raise HlctlError("secret detail")
@@ -175,6 +187,7 @@ def test_services_in_the_wanted_order(tmp_path, monkeypatch):
     group = tmp_path / "sys/fs/cgroup/system.slice/a"
     group.mkdir(parents=True)
     (group / "cgroup.procs").write_text("7\n8\n")
+    (group / "cpu.stat").write_text("usage_usec 2500000\nuser_usec 1\n")
     (tmp_path / "proc/7").mkdir(parents=True)
     (tmp_path / "proc/7/cgroup").write_text("0::/system.slice/a\n")
     (tmp_path / "proc/7/smaps_rollup").write_text("Rss:   99 kB\nPss:   10 kB\nPss_Anon: 5 kB\n")
@@ -203,6 +216,7 @@ def test_services_in_the_wanted_order(tmp_path, monkeypatch):
         ("sick", "Unhealthy", False),
     ]
     assert found[3].memory == 10 * 1024  # process 8 has ended meanwhile
+    assert found[3].cpu == 2.5
     assert found[1].since == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
 
 

@@ -6,7 +6,7 @@ import time
 from threading import Event
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -21,6 +21,7 @@ from hlctl.agent.views import (
     ReportAnswer,
     ServerStatus,
 )
+from hlctl.api import metrics
 from hlctl.api import overview as overviews
 from hlctl.api.db import PersonStatus
 from hlctl.api.settings import Scope, TokenSettings
@@ -197,6 +198,10 @@ def create_private_app(
     @app.post("/v1/vpn/broadcasts/{broadcast_id}/send", dependencies=admin)
     def send_broadcast(broadcast_id: int, body: SendBroadcast) -> BroadcastView:
         return outbox.send(broadcast_id, body.audience)
+
+    @app.get("/metrics", dependencies=[Depends(RequireScope(tokens, "metrics"))])
+    def metric() -> Response:
+        return Response(metrics.build(service, outbox, watch), media_type=metrics.CONTENT_TYPE)
 
     @app.get("/v1/overview", dependencies=reader)
     def overview() -> Overview:

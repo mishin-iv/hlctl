@@ -6,3 +6,4 @@ services:
   hl-api: VPN links
   hl-telegram: Telegram bots
   nginx.service: Web server
+grafana: http://localhost:3000

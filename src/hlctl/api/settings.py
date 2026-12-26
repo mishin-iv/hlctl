@@ -15,7 +15,7 @@ from hlctl.telegram.outbox import ScheduleSettings
 from hlctl.vpn.subscription import ExtraLink, LinkSettings
 from hlctl.vpn.xray import REALITY_SECRET
 
-Scope = Literal["vpn:self", "vpn:admin", "telegram:send", "agent", "agent:admin", "read"]
+Scope = Literal["vpn:self", "vpn:admin", "telegram:send", "agent", "agent:admin", "read", "metrics"]
 
 TOKENS: dict[str, list[Scope]] = {
     "agent": ["agent"],
@@ -24,6 +24,8 @@ TOKENS: dict[str, list[Scope]] = {
     "admin-bot": ["vpn:admin", "telegram:send", "agent:admin"],
     # Sees names, traffic and states. No links or keys, and it can't change anything.
     "web": ["read"],
+    # Read by the metrics store: states and traffic, with the names of people.
+    "metrics": ["metrics"],
 }
 PREFIX_SECRET = "kv/platform/vpn/subscription-prefix"  # noqa: S105 (a path, not a secret)
 

@@ -37,6 +37,8 @@ def _container(container: Container, root: Path) -> ServiceView:
         state=state,
         since=container.started if container.running else None,
         memory=memory(group, root) if group else None,
+        cpu=cpu(group, root) if group else None,
+        restarts=container.restarts,
     )
 
 
@@ -63,6 +65,7 @@ def _unit(block: str, root: Path) -> ServiceView:
         state="Up" if up else values["ActiveState"].capitalize(),
         since=datetime.fromtimestamp(int(entered), UTC) if up and entered.isdigit() else None,
         memory=memory(group, root) if up and group else None,
+        cpu=cpu(group, root) if up and group else None,
     )
 
 
@@ -90,6 +93,16 @@ def memory(group: str, root: Path = ROOT) -> int | None:
         if match := re.search(r"^Pss:\s+(\d+)", rollup, re.MULTILINE):
             total += int(match[1]) * 1024
     return total
+
+
+def cpu(group: str, root: Path = ROOT) -> float | None:
+    """Seconds of processor time that a control group has used."""
+    try:
+        text = (root / "sys/fs/cgroup" / group.lstrip("/") / "cpu.stat").read_text()
+    except OSError:
+        return None
+    match = re.search(r"^usage_usec (\d+)", text, re.MULTILINE)
+    return int(match[1]) / 1_000_000 if match else None
 
 
 def host(root: Path = ROOT) -> HostView:

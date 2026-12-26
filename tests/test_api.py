@@ -13,7 +13,9 @@ from hlctl.api.backup import backup
 from hlctl.api.db import Base
 from hlctl.api.public import create_public_app
 from hlctl.errors import HlctlError
+from hlctl.inventory.loader import load
 from hlctl.vpn.subscription import header_text
+from hlctl.vpn.xhttp import xray_config
 
 
 @pytest.fixture
@@ -182,3 +184,43 @@ def test_backup_keeps_the_newest(service, engine, tmp_path):
 def test_header_text():
     assert header_text("Plain") == "Plain"
     assert header_text("Привет") == "base64:0J/RgNC40LLQtdGC"
+
+
+def test_extra_servers(config, store, engine, service, tmp_path, panel):
+    path = config / "vpn" / "xray.yaml"
+    extra = """
+extra_servers:
+  - {name: Mobile 1, fingerprint: firefox}
+  - {name: Mobile 2, fingerprint: firefox, transport: xhttp}
+"""
+    path.write_text(path.read_text() + extra)
+    with pytest.raises(HlctlError, match="xhttp"):
+        load(config)
+    section = """xhttp:
+  path: {ref: kv/platform/vpn/xhttp-path}
+  uuid: {ref: kv/platform/vpn/xhttp-uuid}
+  block_ip: ["geoip:ru"]
+"""
+    path.write_text(path.read_text() + section)
+    store.put("kv/platform/vpn/xhttp-path", "/secret")
+    store.put("kv/platform/vpn/xhttp-uuid", "shared-uuid")
+    settings = api_settings.build(load(config), store)
+    public = TestClient(create_public_app(settings, engine, service, tmp_path))
+    token = subscribe(service)
+    path = f"/{settings.subscription.prefix}/{token}"
+    main, mobile, xhttp = base64.b64decode(public.get(path).text).decode().split("\n")
+    own = panel.clients[0]["id"]
+    assert (urlsplit(main).username, urlsplit(main).fragment) == (own, "Demo%20VPN")
+    assert (urlsplit(mobile).username, urlsplit(mobile).fragment) == (own, "Mobile%201")
+    assert mobile.replace("fp=firefox", "fp=chrome").split("#")[0] == main.split("#")[0]
+    query = parse_qs(urlsplit(xhttp).query)
+    assert urlsplit(xhttp).username == "shared-uuid"
+    assert (query["type"], query["path"], query["fp"]) == (["xhttp"], ["/secret"], ["firefox"])
+    assert "flow" not in query
+
+    server = xray_config(load(config).vpn, store).root
+    assert server["inbounds"][0]["settings"]["clients"] == [{"id": "shared-uuid"}]
+    assert server["routing"]["rules"][0]["ip"] == ["geoip:private", "geoip:ru"]
+
+    service.disable(service.own_status(1).id, "cli")
+    assert public.get(path).text == ""

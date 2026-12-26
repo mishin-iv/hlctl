@@ -14,7 +14,13 @@ from sqlalchemy.orm import Session
 from hlctl.api.db import Meta, now
 from hlctl.api.settings import ApiSettings
 from hlctl.vpn.service import VpnService
-from hlctl.vpn.subscription import happ_profile, happ_routing_link, render, vless_link
+from hlctl.vpn.subscription import (
+    extra_link,
+    happ_profile,
+    happ_routing_link,
+    render,
+    vless_link,
+)
 
 
 def _not_found() -> Response:
@@ -66,8 +72,12 @@ def create_public_app(
         feed = service.fetch(token, app_name, hwid_hash)
         if feed is None:
             return _not_found()
+        links: list[str] = []
+        if feed.uuid:
+            links.append(vless_link(settings.link, feed.uuid, sub.title))
+            links += [extra_link(settings.link, e, feed.uuid) for e in settings.extra_links]
         rendered = render(
-            links=[vless_link(settings.link, feed.uuid, sub.title)] if feed.uuid else [],
+            links=links,
             title=sub.title,
             update_interval_hours=sub.update_interval_hours,
             support_url=sub.support_url,

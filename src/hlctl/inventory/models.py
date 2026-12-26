@@ -3,11 +3,18 @@
 import re
 from datetime import UTC, datetime
 from ipaddress import ip_address
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from cronsim import CronSim, CronSimError
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 API_VERSION = "hl/v1"
 
@@ -109,12 +116,38 @@ class LinkConfig(Strict):
     flow: str = "xtls-rprx-vision"
 
 
+class XhttpConfig(Strict):
+    """A separate Xray behind the main port's fallback. Everyone shares one key, so it
+    has no statistics per person and disabling a person doesn't cut it off: for tests only."""
+
+    path: SecretRef
+    uuid: SecretRef
+    block_sites: list[str] = []
+    block_ip: list[str] = []
+
+
+class ExtraServer(Strict):
+    """One more entry in every subscription, to try another way to connect."""
+
+    name: str = Field(min_length=1, max_length=40)
+    fingerprint: str = "chrome"
+    transport: Literal["tcp", "xhttp"] = "tcp"
+
+
 class VpnServer(Document):
     kind: Literal["VpnServer"]
     node: Name
     backend: Literal["threexui"]
     threexui: ThreexuiConfig
     link: LinkConfig
+    extra_servers: list[ExtraServer] = []
+    xhttp: XhttpConfig | None = None
+
+    @model_validator(mode="after")
+    def _xhttp_is_set(self) -> Self:
+        if self.xhttp is None and any(s.transport == "xhttp" for s in self.extra_servers):
+            raise ValueError("a server with transport xhttp needs the xhttp section")
+        return self
 
 
 class DnsServer(Strict):

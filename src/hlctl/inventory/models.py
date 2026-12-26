@@ -63,6 +63,13 @@ class Site(Document):
     timezone: Literal["UTC"] = "UTC"
 
 
+class Lock(Document):
+    """`hl.lock`: the hlctl version this config is written for."""
+
+    kind: Literal["Lock"]
+    hlctl: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+
+
 class Lan(Strict):
     ipv4: str
 

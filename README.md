@@ -35,6 +35,26 @@ uv sync
 uv run hlctl validate -c examples/demo-config
 ```
 
+## Plan and apply
+
+`hlctl` can also write the files and start the containers itself:
+
+```sh
+hlctl plan          # what would change on this server
+hlctl apply         # do it, after a question
+hlctl drift         # what was changed by hand since then
+hlctl generations   # what was applied and when
+hlctl rollback      # back to the apply before
+```
+
+- Every service has to be healthy within 3 minutes. If one isn't, everything the apply changed goes back.
+- Secrets never appear in a plan or in the history. Both hold placeholders and version numbers.
+- The hl-api database is copied before an update. The copy comes back if a failed update had changed its format.
+- `hl.lock` in the config repo names the hlctl version. Another version refuses to work on it.
+- Only services that hlctl started are ever removed, and their data stays.
+
+These commands need Docker and root. The agent that runs them for pull requests comes next in v0.3.
+
 ## Install on a server
 
 As root, with a config repo in `/etc/hl/config` shaped like `examples/demo-config`:
@@ -47,7 +67,7 @@ hlctl secret set kv/platform/vpn/reality-public-key
 hlctl secret set kv/platform/vpn/reality-short-id
 hlctl vpn fetch-geo -c /etc/hl/config --to /var/lib/hl/geo
 hlctl api render -c /etc/hl/config --out /var/lib/hl/run/hl-api/api.json --owner 10001
-docker compose -f deploy/compose.yaml up -d
+docker compose -f src/hlctl/deploy/hl-api.yaml up -d
 hlctl vpn import-legacy
 ```
 
@@ -64,7 +84,7 @@ install -d -o 10001 -g 10001 -m 700 /var/lib/hl/run/hl-telegram
 hlctl secret set kv/platform/telegram/public-token
 hlctl secret set kv/platform/telegram/admin-token
 hlctl telegram render -c /etc/hl/config --out /var/lib/hl/run/hl-telegram/bots.json --owner 10001
-docker compose -f deploy/telegram.compose.yaml up -d
+docker compose -f src/hlctl/deploy/hl-telegram.yaml up -d
 ```
 
 Telegram gives updates to one program per token. If a token is in use elsewhere, stop that program first, or leave the bot out of `telegram/bots.yaml` for now.
@@ -77,7 +97,7 @@ Telegram gives updates to one program per token. If a token is in use elsewhere,
 install -d -o 10001 -g 10001 -m 700 /var/lib/hl/run/hl-xhttp
 hlctl secret set kv/platform/vpn/xhttp-path    # /something-random
 hlctl vpn render-xhttp -c /etc/hl/config --out /var/lib/hl/run/hl-xhttp/xhttp.json --owner 10001
-docker compose -f deploy/xhttp.compose.yaml up -d
+docker compose -f src/hlctl/deploy/hl-xhttp.yaml up -d
 ```
 
 Then set the default fallback of the main inbound to `127.0.0.1:8092`. People have the same key on both servers. hl-api adds, resets and removes them on the second one within seconds, and counts its traffic too.

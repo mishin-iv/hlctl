@@ -9,6 +9,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from hlctl.errors import ConfigError
 from hlctl.inventory.models import (
+    Lock,
     Node,
     Person,
     ScheduleItem,
@@ -22,7 +23,7 @@ from hlctl.inventory.models import (
 from hlctl.telegram import texts as telegram_texts
 
 AnyDocument = Annotated[
-    Site | Node | Person | VpnServer | Subscription | Schedules | TelegramBots | TextsFile,
+    Site | Lock | Node | Person | VpnServer | Subscription | Schedules | TelegramBots | TextsFile,
     Field(discriminator="kind"),
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
@@ -40,6 +41,7 @@ class Inventory:
     schedules: list[ScheduleItem] = field(default_factory=list[ScheduleItem])
     bots: TelegramBots | None = None
     texts: dict[str, str] = field(default_factory=dict[str, str])
+    hlctl_version: str | None = None
 
     @property
     def admins(self) -> list[int]:
@@ -69,7 +71,7 @@ def load(root: Path) -> Inventory:
     site_file = root / "site.yaml"
     if not site_file.is_file():
         raise ConfigError(f"{site_file}: not found")
-    files = [site_file]
+    files = [site_file, *root.glob("hl.lock")]
     for folder in FOLDERS:
         files += sorted((root / folder).glob("*.yaml"))
 
@@ -119,6 +121,7 @@ def load(root: Path) -> Inventory:
         schedules,
         bots[0] if bots else None,
         dict(texts[bots[0].language]) if bots else {},
+        next((lock.hlctl for lock in of(Lock)), None),
     )
 
 

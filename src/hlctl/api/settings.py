@@ -1,6 +1,5 @@
 """The one file hl-api reads. `hlctl api render` builds it from config and secrets."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from hlctl.errors import ConfigError, SecretError
+from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, HappRouting, VpnServer
 from hlctl.secrets.store import SecretStore
@@ -93,19 +92,13 @@ def _extra_links(vpn: VpnServer, store: SecretStore) -> list[ExtraLink]:
 
 def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
     vpn, sub = inventory.vpn, inventory.subscription
-    try:
-        login = PanelLogin.model_validate_json(store.get(vpn.threexui.login.ref))
-    except ValidationError:
-        # The validation message would quote the secret, so it is dropped.
-        raise SecretError(
-            f"{vpn.threexui.login.ref} must be JSON with username, password and base_path"
-        ) from None
+    login = store.get_model(vpn.threexui.login.ref, PanelLogin)
     prefix = store.ensure(PREFIX_SECRET, sub.prefix.generate)
     spec = GenerateSpec(kind="token", length=43)
     tokens = [
         TokenSettings(
             client=name,
-            sha256=hashlib.sha256(store.ensure(token_secret(name), spec).encode()).hexdigest(),
+            sha256=store.ensure_digest(token_secret(name), spec),
             scopes=scopes,
         )
         for name, scopes in TOKENS.items()

@@ -35,6 +35,7 @@ jobs:
       - run: uv run pytest
         env:
           HLCTL_TEST_XRAY: unix-abstract:hl-xray-test
+          HLCTL_TEST_DOCKER: "1"
           HLCTL_TEST_3XUI_URL: http://127.0.0.1:12053
 
   image:

@@ -1,10 +1,13 @@
 """File-based secret store: `<name>.v<N>` files plus a `<name>.current` symlink."""
 
+import hashlib
 import os
 import re
 import secrets
 import string
 from pathlib import Path
+
+from pydantic import BaseModel, ValidationError
 
 from hlctl.errors import SecretError
 from hlctl.inventory.models import SECRET_PATH, GenerateSpec
@@ -34,14 +37,33 @@ class SecretStore:
             return []
         return sorted(int(m[1]) for p in base.parent.iterdir() if (m := pattern.match(p.name)))
 
-    def get(self, path: str) -> str:
+    def get(self, path: str, version: int | None = None) -> str:
         base = self._base(path)
+        suffix = ".current" if version is None else f".v{version}"
         try:
-            return base.with_name(base.name + ".current").read_text(encoding="utf-8")
+            return base.with_name(base.name + suffix).read_text(encoding="utf-8")
         except FileNotFoundError:
-            raise SecretError(f"secret {path} is not set") from None
+            which = "" if version is None else f" version {version}"
+            raise SecretError(f"secret {path}{which} is not set") from None
         except PermissionError:
             raise SecretError(f"no permission to read secret {path} (run as root?)") from None
+
+    def version(self, path: str) -> int:
+        """The number of the current version."""
+        base = self._base(path)
+        try:
+            return int(base.with_name(base.name + ".current").readlink().name.rpartition(".v")[2])
+        except FileNotFoundError:
+            raise SecretError(f"secret {path} is not set") from None
+
+    def get_model[T: BaseModel](self, path: str, kind: type[T]) -> T:
+        """Read a secret that is a JSON object."""
+        try:
+            return kind.model_validate_json(self.get(path))
+        except ValidationError:
+            # The validation message would quote the secret, so it is dropped.
+            fields = ", ".join(kind.model_fields)
+            raise SecretError(f"{path} must be JSON with these fields: {fields}") from None
 
     def exists(self, path: str) -> bool:
         base = self._base(path)
@@ -69,6 +91,9 @@ class SecretStore:
         if not self.exists(path):
             self.put(path, generate(spec))
         return self.get(path)
+
+    def ensure_digest(self, path: str, spec: GenerateSpec) -> str:
+        return hashlib.sha256(self.ensure(path, spec).encode()).hexdigest()
 
     def names(self) -> list[str]:
         suffix = ".current"

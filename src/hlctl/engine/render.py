@@ -1,0 +1,125 @@
+"""Turn a config repo into the files and containers it describes. No secrets, no side effects."""
+
+import json
+from importlib.resources import files
+from typing import Any, cast
+
+import yaml
+from pydantic import BaseModel, ConfigDict
+
+from hlctl import __version__
+from hlctl.api import settings as api_settings
+from hlctl.engine.template import Placeholders
+from hlctl.errors import ConfigError
+from hlctl.inventory.loader import Inventory
+from hlctl.inventory.models import GenerateSpec
+from hlctl.telegram import settings as telegram_settings
+from hlctl.vpn.xhttp import xray_config
+
+CONTAINER_UID = 10001
+CONFIG_LABEL = "hl.config"
+PROJECT_LABEL = "hl.project"
+# Filled in at apply: a hash of the project's files. When a file or a secret changes, the
+# label changes, and Compose recreates the container.
+CONFIG_HASH = "{{hl:config}}"
+IMAGE = "ghcr.io/mishin-iv/hlctl"
+
+
+class Stored(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class File(Stored):
+    path: str
+    text: str
+    mode: int = 0o600
+    owner: int = 0
+
+
+class Folder(Stored):
+    """Created if missing. Its contents are data and never touched."""
+
+    path: str
+    owner: int = 0
+
+
+class Project(Stored):
+    """One Compose project. Its files are written before its containers start."""
+
+    name: str
+    files: list[File]
+    folders: list[Folder] = []
+    # A SQLite file the project migrates by itself. It is copied before an update.
+    database: str | None = None
+
+    @property
+    def compose_file(self) -> str:
+        return compose_path(self.name)
+
+
+class Render(Stored):
+    projects: list[Project]
+    # Secrets that hlctl creates by itself when they are missing.
+    generated: dict[str, GenerateSpec] = {}
+
+
+def compose_path(project: str) -> str:
+    return f"/srv/hl/platform/{project}/compose.yaml"
+
+
+def render(inventory: Inventory) -> Render:
+    """Projects come in start order: hl-api gives its people to hl-xhttp and serves the bots."""
+    if inventory.hlctl_version not in (None, __version__):
+        raise ConfigError(
+            f"hl.lock asks for hlctl {inventory.hlctl_version}, this is {__version__}"
+        )
+    store = Placeholders()
+    projects: list[Project] = []
+    if inventory.vpn.xhttp is not None:
+        settings = xray_config(inventory.vpn, store)
+        projects.append(_project("hl-xhttp", "xhttp.json", settings, ["/var/lib/hl/geo"]))
+    projects.append(
+        _project(
+            "hl-api",
+            "api.json",
+            api_settings.build(inventory, store),
+            ["/var/lib/hl/api", "/var/lib/hl/geo"],
+            database="/var/lib/hl/api/hl.db",
+        )
+    )
+    if inventory.bots is not None:
+        settings = telegram_settings.build(inventory, store)
+        projects.append(_project("hl-telegram", "bots.json", settings))
+    return Render(projects=projects, generated=store.generated)
+
+
+def _project(
+    name: str,
+    settings_name: str,
+    settings: BaseModel,
+    data: list[str] | None = None,
+    database: str | None = None,
+) -> Project:
+    text = json.dumps(settings.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
+    run = f"/var/lib/hl/run/{name}"
+    return Project(
+        name=name,
+        folders=[Folder(path=path, owner=CONTAINER_UID) for path in [run, *(data or [])]],
+        files=[
+            File(path=f"{run}/{settings_name}", text=text, mode=0o400, owner=CONTAINER_UID),
+            File(path=compose_path(name), text=_compose(name)),
+        ],
+        database=database,
+    )
+
+
+def _compose(name: str) -> str:
+    source = files("hlctl.deploy").joinpath(f"{name}.yaml").read_text(encoding="utf-8")
+    document = cast(dict[str, Any], yaml.safe_load(source))
+    for service in document["services"].values():
+        if service["image"].startswith(f"{IMAGE}:"):
+            service["image"] = f"{IMAGE}:v{__version__}"
+        service["labels"] = {PROJECT_LABEL: name, CONFIG_LABEL: CONFIG_HASH}
+    return "# Written by hlctl. Changes made here are reported and overwritten.\n" + yaml.safe_dump(
+        document, sort_keys=False, width=1000
+    )

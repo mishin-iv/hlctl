@@ -10,6 +10,10 @@ from hlctl import __version__
 from hlctl.api import backup as api_backup
 from hlctl.api import settings as api_settings
 from hlctl.cli.client import ApiClient
+from hlctl.engine.docker import Docker
+from hlctl.engine.engine import Engine
+from hlctl.engine.generations import Generation
+from hlctl.engine.render import render
 from hlctl.errors import HlctlError
 from hlctl.format import size
 from hlctl.inventory.loader import load
@@ -46,6 +50,88 @@ def validate(config: ConfigDir = Path()) -> None:
     """Check a config repo."""
     inventory = load(config)
     typer.echo(f"OK: {inventory.site.domain}, {len(inventory.people)} people")
+
+
+# Files and containers
+
+
+def _engine(secrets: Path) -> Engine:
+    return Engine(SecretStore(secrets), Docker())
+
+
+@app.command("render")
+def render_command(
+    config: ConfigDir = Path(),
+    out: Annotated[Path | None, typer.Option(help="Write files here instead of a list.")] = None,
+) -> None:
+    """Show what the config describes. Secrets appear as placeholders."""
+    for project in render(load(config)).projects:
+        for file in project.files:
+            typer.echo(file.path)
+            if out is not None:
+                target = out / file.path.lstrip("/")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(file.text, encoding="utf-8")
+
+
+@app.command("plan")
+def plan_command(config: ConfigDir = Path(), secrets: SecretsDir = DEFAULT_ROOT) -> None:
+    """Compare the config with this server. Changes nothing."""
+    typer.echo(_engine(secrets).plan(render(load(config))).text())
+
+
+@app.command("apply")
+def apply_command(
+    config: ConfigDir = Path(),
+    secrets: SecretsDir = DEFAULT_ROOT,
+    commit: Annotated[str | None, typer.Option(help="Recorded in the history.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Don't ask.")] = False,
+) -> None:
+    """Make this server match the config. Goes back by itself if a service doesn't start."""
+    engine, wanted = _engine(secrets), render(load(config))
+    plan = engine.plan(wanted)
+    typer.echo(plan.text())
+    if not (plan.empty or yes):
+        typer.confirm("Apply?", abort=True)
+    _applied(engine.apply(wanted, commit))
+
+
+@app.command("rollback")
+def rollback_command(
+    to: Annotated[int | None, typer.Option(help="Default: the generation before.")] = None,
+    secrets: SecretsDir = DEFAULT_ROOT,
+    yes: Annotated[bool, typer.Option("--yes", help="Don't ask.")] = False,
+) -> None:
+    """Apply an earlier generation again, with the secrets it had."""
+    if not yes:
+        typer.confirm(f"Go back to generation {to or 'before the last'}?", abort=True)
+    _applied(_engine(secrets).rollback(to))
+
+
+def _applied(generation: Generation | None) -> None:
+    typer.echo(f"generation {generation.number}" if generation else "nothing to do")
+
+
+@app.command("generations")
+def generations_command(secrets: SecretsDir = DEFAULT_ROOT) -> None:
+    """List what was applied and when."""
+    history = _engine(secrets).generations
+    for item in map(history.get, history.numbers()):
+        back = f"  rollback to {item.rollback_of}" if item.rollback_of else ""
+        commit = (item.commit or "-")[:12]
+        typer.echo(f"{item.number:>4}  {item.created:%Y-%m-%d %H:%M}  {item.hlctl}  {commit}{back}")
+
+
+@app.command("drift")
+def drift_command(secrets: SecretsDir = DEFAULT_ROOT) -> None:
+    """Show changes made outside hlctl. Exits with 2 if there are any."""
+    engine = _engine(secrets)
+    drift = engine.drift()
+    typer.echo("No drift." if drift.empty else drift.text())
+    if others := engine.unmanaged():
+        typer.echo("Not managed by hlctl: " + ", ".join(others))
+    if not drift.empty:
+        raise typer.Exit(2)
 
 
 # Secrets

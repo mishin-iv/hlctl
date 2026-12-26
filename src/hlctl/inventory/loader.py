@@ -20,6 +20,7 @@ from hlctl.inventory.models import (
     TelegramBots,
     TextsFile,
     VpnServer,
+    Web,
 )
 from hlctl.telegram import texts as telegram_texts
 
@@ -27,6 +28,7 @@ AnyDocument = Annotated[
     Site
     | Lock
     | Health
+    | Web
     | Node
     | Person
     | VpnServer
@@ -53,6 +55,7 @@ class Inventory:
     texts: dict[str, str] = field(default_factory=dict[str, str])
     hlctl_version: str | None = None
     health: Health = field(default_factory=lambda: Health(apiVersion="hl/v1", kind="Health"))
+    web: Web | None = None
 
     @property
     def admins(self) -> list[int]:
@@ -82,7 +85,7 @@ def load(root: Path) -> Inventory:
     site_file = root / "site.yaml"
     if not site_file.is_file():
         raise ConfigError(f"{site_file}: not found")
-    files = [site_file, *root.glob("hl.lock"), *root.glob("health.yaml")]
+    files = [site_file, *root.glob("hl.lock"), *root.glob("health.yaml"), *root.glob("web.yaml")]
     for folder in FOLDERS:
         files += sorted((root / folder).glob("*.yaml"))
 
@@ -134,6 +137,7 @@ def load(root: Path) -> Inventory:
         dict(texts[bots[0].language]) if bots else {},
         next((lock.hlctl for lock in of(Lock)), None),
         *of(Health)[:1],
+        web=next(iter(of(Web)), None),
     )
 
 

@@ -85,6 +85,15 @@ class Health(Document):
     heartbeat: SecretRef | None = None
 
 
+class Web(Document):
+    """`web.yaml`: turns the web interface on."""
+
+    kind: Literal["Web"]
+    # What to call the containers and systemd services (`x.service`), in this order.
+    # Containers that are not listed come last, under their own name.
+    services: dict[str, str] = {}
+
+
 class Lan(Strict):
     ipv4: str
 

@@ -132,7 +132,12 @@ class Agent:
             state.results.pop(0)
             self._files.save(state)
         report = Report(
-            applied=state.applied, version=__version__, waiting=state.waiting, problems=problems
+            applied=state.applied,
+            version=__version__,
+            waiting=state.waiting,
+            problems=problems,
+            services=self._monitor.services(),
+            host=self._monitor.host(),
         )
         if self._monitor.report(report).approved and state.waiting:
             self._files.approve()

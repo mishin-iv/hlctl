@@ -53,3 +53,10 @@ class DayUsage(BaseModel):
     day: str
     up: int
     down: int
+
+
+class EventView(BaseModel):
+    ts: datetime
+    action: str
+    # A name, or the commit of a change.
+    subject: str

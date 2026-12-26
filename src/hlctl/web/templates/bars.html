@@ -1,0 +1,3 @@
+<ol class="days">
+{%- for bar in chart.bars %}<li title="{{ bar.title }}"><div><span class="v">{{ bar.value }}</span><i style="height:{{ bar.percent }}%"></i></div><span>{{ bar.label }}</span></li>{% endfor -%}
+</ol>

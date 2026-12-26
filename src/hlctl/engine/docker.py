@@ -26,6 +26,7 @@ class Container:
     restarts: int = 0
     wanted: bool = True  # Docker is told to keep it running
     id: str = ""
+    pid: int = 0
 
 
 class Docker:
@@ -102,5 +103,6 @@ def _container(item: dict[str, Any]) -> Container:
         health=health.get("Status"),
         started=started,
         restarts=item["RestartCount"],
+        pid=state["Pid"],
         wanted=item["HostConfig"]["RestartPolicy"]["Name"] in ("always", "unless-stopped"),
     )

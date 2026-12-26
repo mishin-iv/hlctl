@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Changes{% endblock %}
+{% block main %}
+<h1>{% if not waiting %}No change is waiting.{% elif waiting.state == "approved" %}A change is approved and will be applied.{% else %}A change of {{ waiting.names }} is waiting for you.{% endif %}</h1>
+<p class="q">{% if server.applied %}The server runs commit <code>{{ server.applied[:7] }}</code> of the config repo with hlctl {{ server.version }}.{% else %}Nothing has been applied yet.{% endif %}</p>
+{% if waiting %}<div class="sheet"><header><h2>What will happen</h2><span class="q">commit {{ waiting.commit[:7] }}</span></header>
+{% for step in plan %}<div class="target"><p>{% for kind, text in step.parts %}{% if kind == "code" %}<code>{{ text }}</code>{% elif kind == "strong" %}<strong>{{ text }}</strong>{% else %}{{ text }}{% endif %}{% endfor %}</p>
+{% if step.diff %}<pre>{% for kind, line in step.diff %}<span{% if kind %} class="{{ kind }}"{% endif %}>{{ line }}</span>{% endfor %}</pre>{% endif %}</div>
+{% endfor %}{% if waiting.state == "waiting" %}<p class="target wait">Approve it in the admin bot. This page only shows it.</p>{% endif %}</div>{% endif %}
+<div class="sheet"><header><h2>Applied lately</h2><span class="q">UTC</span></header><ul class="log">
+{% for event, text, bad in events %}<li><span class="q num">{{ event.ts|utc }}</span><span{% if bad %} class="bad"{% endif %}>{{ text }}</span></li>
+{% else %}<li><span></span><span class="q">Nothing yet</span></li>{% endfor %}</ul></div>
+{% endblock %}

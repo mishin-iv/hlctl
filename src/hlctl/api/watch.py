@@ -10,10 +10,12 @@ from hlctl.agent.views import (
     AlertView,
     ApplyResult,
     ApprovalView,
+    HostView,
     Problem,
     Report,
     ReportAnswer,
     ServerStatus,
+    ServiceView,
 )
 from hlctl.api.db import AgentReport, Alert, Approval, Event, now
 from hlctl.errors import ConflictError, NotFoundError
@@ -28,10 +30,14 @@ SILENT = Problem(key="agent", text="The hlctl agent on the server is silent.")
 class Watch:
     def __init__(self, engine: Engine, admins: Sequence[int] = ()) -> None:
         self._engine, self._admins = engine, admins
+        # The agent's last look at the server. Kept in memory: a new one comes every minute.
+        self.services: list[ServiceView] = []
+        self.host: HostView | None = None
 
     # From the agent
 
     def report(self, report: Report) -> ReportAnswer:
+        self.services, self.host = report.services, report.host
         with Session(self._engine) as db, db.begin():
             seen = db.get(AgentReport, 1) or AgentReport(id=1)
             seen.seen_at, seen.applied, seen.version = now(), report.applied, report.version

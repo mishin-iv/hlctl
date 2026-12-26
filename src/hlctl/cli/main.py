@@ -39,6 +39,8 @@ app.add_typer(api_app, name="api")
 app.add_typer(vpn_app, name="vpn")
 telegram_app = typer.Typer(no_args_is_help=True, help="Run the Telegram bots.")
 app.add_typer(telegram_app, name="telegram")
+web_app = typer.Typer(no_args_is_help=True, help="Run the web interface.")
+app.add_typer(web_app, name="web")
 agent_app = typer.Typer(no_args_is_help=True, help="Follow the config repo on GitHub.")
 app.add_typer(agent_app, name="agent")
 
@@ -273,6 +275,34 @@ def telegram_health(
 
     check_health(api_settings.read(settings, TelegramSettings), alive)
     typer.echo("ok")
+
+
+# Web interface
+
+
+@web_app.command("render")
+def web_render(
+    out: Annotated[Path, typer.Option(help="Settings file to write.")],
+    secrets: SecretsDir = DEFAULT_ROOT,
+    owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
+) -> None:
+    """Write the settings file of the web interface."""
+    from hlctl.web import settings
+
+    api_settings.write(settings.build(SecretStore(secrets)), out, owner)
+    typer.echo(f"wrote {out}")
+
+
+@web_app.command("run")
+def web_run(
+    settings: Annotated[Path, typer.Option(envvar="HL_WEB_SETTINGS")],
+    port: Annotated[int, typer.Option()] = 8095,
+) -> None:
+    """Serve the web interface on loopback."""
+    from hlctl.web.app import run
+    from hlctl.web.settings import WebSettings
+
+    run(api_settings.read(settings, WebSettings), port)
 
 
 # Agent

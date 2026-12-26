@@ -2,12 +2,20 @@
 
 import logging
 from pathlib import Path
+from subprocess import SubprocessError
 
 import httpx
 
-from hlctl.agent import checks
+from hlctl.agent import checks, services
 from hlctl.agent.checks import Check, Checks
-from hlctl.agent.views import ApplyResult, Problem, Report, ReportAnswer
+from hlctl.agent.views import (
+    ApplyResult,
+    HostView,
+    Problem,
+    Report,
+    ReportAnswer,
+    ServiceView,
+)
 from hlctl.api.settings import PREFIX_SECRET, token_secret
 from hlctl.cli.client import ApiClient
 from hlctl.engine.docker import Docker
@@ -40,6 +48,29 @@ class Monitor:
         self._reload()
         self._heartbeat()
         return self._checks.run()
+
+    def services(self) -> list[ServiceView]:
+        """For the web interface. Without it nothing is collected."""
+        web = self._inventory.web if self._inventory else None
+        if web is None:
+            return []
+        try:
+            return services.services(self._docker, web.services)
+        except (HlctlError, OSError, KeyError, ValueError, SubprocessError) as exc:
+            log.warning("can't list the services: %s", type(exc).__name__)
+            return []
+
+    def host(self) -> HostView | None:
+        if self._inventory is None or self._inventory.web is None:
+            return None
+        try:
+            host = services.host()
+        except (OSError, KeyError, ValueError) as exc:
+            log.warning("can't measure the server: %s", type(exc).__name__)
+            return None
+        # The name from the config repo, unless there are several servers to choose from.
+        nodes = self._inventory.nodes
+        return host.model_copy(update={"name": nodes[0].name}) if len(nodes) == 1 else host
 
     def report(self, report: Report) -> ReportAnswer:
         """Never fails: without hl-api the agent writes to the admins itself."""

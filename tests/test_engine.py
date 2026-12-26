@@ -132,14 +132,14 @@ def test_render_is_deterministic_and_pinned(config, desired):
 
 def test_first_apply_then_nothing_to_do(engine, docker, desired, server):
     plan = engine.plan(desired())
-    assert [p.action for p in plan.projects] == ["create", "create"]
+    assert [p.action for p in plan.projects] == ["create", "create", "create"]
     assert "create secret kv/platform/hl-api/tokens/cli (random)" in plan.text()
     assert not server.root.exists()  # a plan writes nothing
 
     first = engine.apply(desired(), "abc")
     assert (first.number, first.commit) == (1, "abc")
     ups = [line for line in docker.log if line.startswith("up")]
-    assert ups == ["up hl-api", "up hl-telegram"]
+    assert ups == ["up hl-api", "up hl-telegram", "up hl-web"]
     assert engine.plan(desired()).empty
     assert engine.apply(desired()) is None
     assert engine.drift().empty
@@ -251,7 +251,7 @@ def test_removed_project(config, engine, docker, desired, server):
         (config / "telegram" / name).unlink()
     assert "remove containers of hl-telegram" in engine.plan(desired()).text()
     engine.apply(desired())
-    assert set(docker.running) == {"hl-api"}
+    assert set(docker.running) == {"hl-api", "hl-web"}
     assert server.read("/srv/hl/platform/hl-telegram/compose.yaml") is None
 
 

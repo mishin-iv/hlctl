@@ -15,6 +15,7 @@ from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, GeoFiles
 from hlctl.telegram import settings as telegram_settings
 from hlctl.vpn.xray import tcp_config, xhttp_config
+from hlctl.web import settings as web_settings
 
 CONTAINER_UID = 10001
 GEO = "/var/lib/hl/geo"
@@ -100,6 +101,9 @@ def render(inventory: Inventory) -> Render:
     if inventory.bots is not None:
         settings = telegram_settings.build(inventory, store)
         projects.append(_project("hl-telegram", "bots.json", settings))
+    if inventory.web is not None:
+        settings = web_settings.build(store)
+        projects.append(_project("hl-web", "web.json", settings))
     return Render(
         projects=projects,
         generated=store.generated,

@@ -147,11 +147,47 @@ docker compose -f src/hlctl/deploy/hl-xhttp.yaml up -d
 
 Then set the default fallback of the main inbound to `127.0.0.1:8092`. People have the same key on both servers. hl-api adds, resets and removes them on the second one within seconds, and counts its traffic too.
 
+### Leaving the old server
+
+The `tcp` section runs a Reality server without the panel, in its own container on `127.0.0.1:8093` and with a key that hlctl creates:
+
+```yaml
+tcp:
+  site: 127.0.0.1:8443    # the website: visitors without a key end up there
+  listed: false           # true: subscriptions use this server
+```
+
+The old server keeps port 443 and its links. It sends every connection it doesn't know to its `dest`, so point that at the new server, through nginx (package `libnginx-mod-stream`):
+
+```nginx
+stream {
+    upstream vpn_or_site {
+        server 127.0.0.1:8093 max_fails=0;
+        server 127.0.0.1:8443 backup;
+    }
+    server {
+        listen 127.0.0.1:8094;
+        proxy_pass vpn_or_site;
+        proxy_connect_timeout 2s;
+        proxy_timeout 2h;
+        proxy_socket_keepalive on;
+    }
+}
+```
+
+Don't leave nginx out: the old server needs its `dest` for every connection, so without the backup line old links stop too while the new server restarts.
+
+Try the new server first, then set `listed: true`. Apps pick the new key up at their next update, and until then the old server still accepts them, because people stay on both. Setting it back to `false` undoes the change.
+
 ### From v0.1 to v0.2
 
 1. Copy the database: `hlctl api backup`. v0.1 can't open it after the upgrade, so going back means restoring this copy.
 2. Run `hlctl api render` again. It gives the bots permission to fetch their messages.
 3. Start hl-api v0.2, then the bots.
+
+### From v0.3 to v0.4
+
+`block_sites` and `block_ip` moved from the `xhttp` section of `vpn/xray.yaml` to the top level, because every server of hlctl uses them now. Change that in the same commit as `hl.lock`.
 
 ## Everyday commands
 

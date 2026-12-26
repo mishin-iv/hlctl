@@ -12,6 +12,8 @@ from hlctl.agent.monitor import Monitor
 from hlctl.agent.views import ApplyResult, Problem, Report
 from hlctl.api import settings as api_settings
 from hlctl.engine.docker import Container
+from hlctl.engine.engine import Engine
+from hlctl.engine.host import Host
 from hlctl.errors import BackendError, HlctlError
 from hlctl.inventory.loader import load
 from hlctl.inventory.models import Health
@@ -119,7 +121,9 @@ def monitor(config, store, tmp_path, monkeypatch):
     store.put(api_settings.token_secret("agent"), "agent-token")
     link = tmp_path / "current"
     link.symlink_to(config)
-    monitor = Monitor(link, store, SimpleNamespace(containers=lambda *_: []))
+    docker = SimpleNamespace(containers=lambda *_: [])
+    monitor = Monitor(link, store, docker)
+    monitor._engine = Engine(store, docker, Host(tmp_path / "server"))
     monitor._reload()
     monitor.calls, monitor.sent, monitor.down = [], [], False
 

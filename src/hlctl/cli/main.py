@@ -28,7 +28,7 @@ from hlctl.inventory.loader import load
 from hlctl.inventory.models import GenerateSpec
 from hlctl.secrets.store import DEFAULT_ROOT, SecretStore
 from hlctl.vpn import geo
-from hlctl.vpn.xhttp import xray_config
+from hlctl.vpn.xray import tcp_config, xhttp_config
 
 app = typer.Typer(no_args_is_help=True, help="Homelab as code.", pretty_exceptions_enable=False)
 secret_app = typer.Typer(no_args_is_help=True, help="Manage the local secret store.")
@@ -492,7 +492,19 @@ def vpn_render_xhttp(
     owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
 ) -> None:
     """Write the config of the XHTTP container."""
-    api_settings.write(xray_config(load(config).vpn, SecretStore(secrets)), out, owner)
+    api_settings.write(xhttp_config(load(config).vpn, SecretStore(secrets)), out, owner)
+    typer.echo(f"wrote {out}")
+
+
+@vpn_app.command("render-tcp")
+def vpn_render_tcp(
+    out: Annotated[Path, typer.Option(help="Xray config to write.")],
+    config: ConfigDir = Path(),
+    secrets: SecretsDir = DEFAULT_ROOT,
+    owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
+) -> None:
+    """Write the config of the Reality container. Creates its key the first time."""
+    api_settings.write(tcp_config(load(config).vpn, SecretStore(secrets)), out, owner)
     typer.echo(f"wrote {out}")
 
 

@@ -13,6 +13,7 @@ from hlctl.inventory.models import GenerateSpec, HappRouting, VpnServer
 from hlctl.secrets.store import SecretStore
 from hlctl.telegram.outbox import ScheduleSettings
 from hlctl.vpn.subscription import ExtraLink, LinkSettings
+from hlctl.vpn.xray import REALITY_SECRET
 
 Scope = Literal["vpn:self", "vpn:admin", "telegram:send", "agent", "agent:admin"]
 
@@ -73,6 +74,7 @@ class ApiSettings(Frozen):
     threexui: ThreexuiSettings
     link: LinkSettings
     extra_links: list[ExtraLink] = []
+    tcp: bool = False
     xhttp: bool = False
     subscription: SubscriptionSettings
     people: list[ConfigPerson]
@@ -89,6 +91,25 @@ def _extra_links(vpn: VpnServer, store: SecretStore) -> list[ExtraLink]:
             link.xhttp_path = store.get(vpn.xhttp.path.ref)
         links.append(link)
     return links
+
+
+def _link(vpn: VpnServer, store: SecretStore) -> LinkSettings:
+    link = vpn.link
+    if vpn.tcp is not None and vpn.tcp.listed:
+        key = store.ensure_reality(REALITY_SECRET)
+        public_key, short_id = key.public_key, key.short_id
+    else:
+        public_key, short_id = store.get(link.public_key.ref), store.get(link.short_id.ref)
+    return LinkSettings(
+        host=link.host,
+        port=link.port,
+        server_name=link.server_name,
+        public_key=public_key,
+        short_id=short_id,
+        fingerprint=link.fingerprint,
+        spider_x=link.spider_x,
+        flow=link.flow,
+    )
 
 
 def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
@@ -112,17 +133,9 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             tls_verify=vpn.threexui.tls_verify,
             login=login,
         ),
-        link=LinkSettings(
-            host=vpn.link.host,
-            port=vpn.link.port,
-            server_name=vpn.link.server_name,
-            public_key=store.get(vpn.link.public_key.ref),
-            short_id=store.get(vpn.link.short_id.ref),
-            fingerprint=vpn.link.fingerprint,
-            spider_x=vpn.link.spider_x,
-            flow=vpn.link.flow,
-        ),
+        link=_link(vpn, store),
         extra_links=_extra_links(vpn, store),
+        tcp=vpn.tcp is not None,
         xhttp=vpn.xhttp is not None,
         subscription=SubscriptionSettings(
             base_url=f"https://{inventory.site.domain}",

@@ -1,3 +1,3 @@
 apiVersion: hl/v1
 kind: Lock
-hlctl: 0.3.0
+hlctl: 0.4.0

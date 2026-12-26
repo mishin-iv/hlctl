@@ -1,0 +1,23 @@
+# The main VPN server (Reality) without the panel. It listens on 127.0.0.1:8093. An older
+# server can keep port 443 and send every connection it doesn't know here.
+# Newer Xray versions refuse old apps; try one with them before changing the image.
+name: hl-tcp
+services:
+  hl-tcp:
+    image: ghcr.io/xtls/xray-core:26.6.27
+    container_name: hl-tcp
+    command: [run, -c, /run/hl/tcp.json]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    network_mode: host          # listens on 127.0.0.1:8093 and an abstract socket for hl-api
+    environment:
+      XRAY_LOCATION_ASSET: /geo
+    volumes:
+      - /var/lib/hl/run/hl-tcp:/run/hl:ro
+      - /var/lib/hl/geo:/geo:ro
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from hlctl.errors import SecretError
 from hlctl.inventory.models import SECRET_PATH, GenerateSpec
+from hlctl.secrets.reality import RealityKey, new_key
 
 DEFAULT_ROOT = Path("/etc/hl/secrets")
 _PATH_ALPHABET = string.ascii_lowercase + string.digits
@@ -94,6 +95,11 @@ class SecretStore:
 
     def ensure_digest(self, path: str, spec: GenerateSpec) -> str:
         return hashlib.sha256(self.ensure(path, spec).encode()).hexdigest()
+
+    def ensure_reality(self, path: str) -> RealityKey:
+        if not self.exists(path):
+            self.put(path, new_key().model_dump_json())
+        return self.get_model(path, RealityKey)
 
     def names(self) -> list[str]:
         suffix = ".current"

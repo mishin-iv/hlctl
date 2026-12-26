@@ -12,14 +12,16 @@ import pytest
 from hlctl.errors import BackendError
 from hlctl.vpn.xray_api import XrayServer, sync
 
-TARGET = os.environ.get("HLCTL_TEST_XRAY")
+TARGETS = os.environ.get("HLCTL_TEST_XRAY", "").split()
 ONE = "11111111-1111-4111-8111-111111111111"
 TWO = "22222222-2222-4222-8222-222222222222"
 
 
-@pytest.mark.skipif(not TARGET, reason="HLCTL_TEST_XRAY is not set")
-def test_people_on_a_real_server():
-    server = XrayServer(TARGET or "", "xhttp")
+@pytest.mark.skipif(not TARGETS, reason="HLCTL_TEST_XRAY is not set")
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("flow", ["", "xtls-rprx-vision"])
+def test_people_on_a_real_server(target, flow):
+    server = XrayServer(target, "xhttp", flow)
     sync(server, {}, "p-")
     assert set(server.users()) == {"shared"}
     assert sync(server, {"p-1": ONE, "p-2": TWO}, "p-") == 2

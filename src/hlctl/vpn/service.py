@@ -3,7 +3,7 @@
 import logging
 import secrets
 import string
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -70,13 +70,13 @@ class VpnService:
         backend: VpnBackend,
         subscription_base: str,
         admins: Sequence[int] = (),
-        alternative: xray_api.AlternativeServer | None = None,
+        servers: Mapping[str, xray_api.SyncedServer] | None = None,
     ) -> None:
         self._engine = engine
         self._admins = admins
         self._backend = backend
-        self._alternative = alternative
-        self._alternative_down = False
+        self._servers = servers or {}
+        self._down: set[str] = set()
         self._base = subscription_base.rstrip("/")
         self._lock = RLock()
 
@@ -85,12 +85,12 @@ class VpnService:
         with self._lock:
             with Session(self._engine) as db, db.begin():
                 yield db
-            self.sync_alternative()
+            self.sync_servers()
 
-    def sync_alternative(self) -> None:
-        """Bring the second server in line with the database. A failure there must not
-        fail the change itself: this runs again every few seconds."""
-        if self._alternative is None:
+    def sync_servers(self) -> None:
+        """Bring the servers next to the panel in line with the database. A failure there
+        must not fail the change itself: this runs again every few seconds."""
+        if not self._servers:
             return
         with self._lock, Session(self._engine) as db:
             rows = db.execute(
@@ -103,21 +103,23 @@ class VpnService:
                 )
             )
             wanted = {email: uuid for email, uuid in rows}
-            try:
-                changes = xray_api.sync(self._alternative, wanted, OWN_PREFIX)
-            except BackendError as exc:
-                self._note_alternative(exc)
-                return
-        self._note_alternative(None)
-        if changes:
-            log.info("second VPN server: %d client changes", changes)
+            for name, server in self._servers.items():
+                try:
+                    changes = xray_api.sync(server, wanted, OWN_PREFIX)
+                except BackendError as exc:
+                    self._note(name, exc)
+                    continue
+                self._note(name, None)
+                if changes:
+                    log.info("%s: %d client changes", name, changes)
 
-    def _note_alternative(self, error: BackendError | None) -> None:
-        if error and not self._alternative_down:
-            log.warning("second VPN server: %s", error)
-        elif not error and self._alternative_down:
-            log.info("second VPN server works again")
-        self._alternative_down = error is not None
+    def _note(self, name: str, error: BackendError | None) -> None:
+        if error and name not in self._down:
+            log.warning("%s: %s", name, error)
+            self._down.add(name)
+        elif not error and name in self._down:
+            log.info("%s works again", name)
+            self._down.remove(name)
 
     # People asking for themselves
 
@@ -340,16 +342,17 @@ class VpnService:
                 if remote is None:
                     continue
                 changed += self._add_usage(db, client, remote, today)
-            changed += self._record_alternative(db, today)
+            for name, server in self._servers.items():
+                changed += self._record_server(db, name, server, today)
         return changed
 
-    def _record_alternative(self, db: Session, today: date) -> int:
-        if self._alternative is None:
-            return 0
+    def _record_server(
+        self, db: Session, name: str, server: xray_api.SyncedServer, today: date
+    ) -> int:
         try:
-            used = self._alternative.take_traffic()
+            used = server.take_traffic()
         except BackendError as exc:
-            self._note_alternative(exc)
+            self._note(name, exc)
             return 0
         clients = db.scalars(select(Client).where(Client.email.in_(used)))
         return sum(self._count(db, client, *used[client.email], today) for client in clients)

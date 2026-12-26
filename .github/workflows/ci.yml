@@ -27,14 +27,17 @@ jobs:
       - run: uv run hlctl validate -c examples/demo-config
       - name: Wait for the test panel
         run: timeout 60 sh -c 'until curl -fs http://127.0.0.1:12053/ >/dev/null; do sleep 1; done'
-      - name: Start a test Xray
+      - name: Start a test Xray of each version in src/hlctl/deploy
         run: |
           docker run -d --network host -v "$PWD/tests/xray-test.json:/c.json:ro" \
             ghcr.io/xtls/xray-core:26.12.22 run -c /c.json
+          sed 's/hl-xray-test/hl-xray-test-2/; s/18092/18093/' tests/xray-test.json > /tmp/2.json
+          docker run -d --network host -v /tmp/2.json:/c.json:ro \
+            ghcr.io/xtls/xray-core:26.6.27 run -c /c.json
           sleep 3
       - run: uv run pytest
         env:
-          HLCTL_TEST_XRAY: unix-abstract:hl-xray-test
+          HLCTL_TEST_XRAY: unix-abstract:hl-xray-test unix-abstract:hl-xray-test-2
           HLCTL_TEST_DOCKER: "1"
           HLCTL_TEST_3XUI_URL: http://127.0.0.1:12053
 

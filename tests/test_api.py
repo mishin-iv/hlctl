@@ -1,11 +1,13 @@
 import base64
 import json
 import sqlite3
+from base64 import urlsafe_b64decode
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
 from hlctl.api import settings as api_settings
@@ -15,7 +17,7 @@ from hlctl.api.public import create_public_app
 from hlctl.errors import HlctlError
 from hlctl.inventory.loader import load
 from hlctl.vpn.subscription import header_text
-from hlctl.vpn.xhttp import xray_config
+from hlctl.vpn.xray import tcp_config, xhttp_config
 
 
 @pytest.fixture
@@ -199,7 +201,7 @@ extra_servers:
     section = """xhttp:
   path: {ref: kv/platform/vpn/xhttp-path}
   shared_uuid: {ref: kv/platform/vpn/xhttp-uuid}
-  block_ip: ["geoip:ru"]
+block_ip: ["geoip:ru"]
 """
     path.write_text(path.read_text() + section)
     store.put("kv/platform/vpn/xhttp-path", "/secret")
@@ -218,7 +220,7 @@ extra_servers:
     assert (query["type"], query["path"], query["fp"]) == (["xhttp"], ["/secret"], ["firefox"])
     assert "flow" not in query
 
-    server = xray_config(load(config).vpn, store).root
+    server = xhttp_config(load(config).vpn, store).root
     assert server["inbounds"][0]["settings"]["clients"] == [
         {"id": "shared-uuid", "email": "shared"}
     ]
@@ -226,3 +228,23 @@ extra_servers:
 
     service.disable(service.own_status(1).id, "cli")
     assert public.get(path).text == ""
+
+
+def test_own_reality_server(config, store):
+    path = config / "vpn" / "xray.yaml"
+    path.write_text(path.read_text() + "tcp: {site: 'www.example.org:443'}\n")
+    before = api_settings.build(load(config), store)
+    assert before.tcp
+    assert before.link.public_key == "PUB_key-1"  # not listed yet
+
+    path.write_text(path.read_text().replace(":443'", ":443', listed: true"))
+    link = api_settings.build(load(config), store).link
+    server = tcp_config(load(config).vpn, store).root["inbounds"][0]
+    reality = server["streamSettings"]["realitySettings"]
+    assert reality["dest"] == "www.example.org:443"
+    assert reality["serverNames"] == [link.server_name]
+    assert reality["shortIds"] == [link.short_id]
+    assert "fallbacks" not in server["settings"]
+    private = X25519PrivateKey.from_private_bytes(urlsafe_b64decode(reality["privateKey"] + "="))
+    public = private.public_key().public_bytes_raw()
+    assert urlsafe_b64decode(link.public_key + "=") == public

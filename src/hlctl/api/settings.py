@@ -73,6 +73,7 @@ class ApiSettings(Frozen):
     threexui: ThreexuiSettings
     link: LinkSettings
     extra_links: list[ExtraLink] = []
+    xhttp: bool = False
     subscription: SubscriptionSettings
     people: list[ConfigPerson]
     admins: list[int] = []
@@ -85,7 +86,6 @@ def _extra_links(vpn: VpnServer, store: SecretStore) -> list[ExtraLink]:
     for server in vpn.extra_servers:
         link = ExtraLink(name=server.name, fingerprint=server.fingerprint)
         if server.transport == "xhttp" and vpn.xhttp is not None:
-            link.uuid = store.get(vpn.xhttp.uuid.ref)
             link.xhttp_path = store.get(vpn.xhttp.path.ref)
         links.append(link)
     return links
@@ -129,6 +129,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             flow=vpn.link.flow,
         ),
         extra_links=_extra_links(vpn, store),
+        xhttp=vpn.xhttp is not None,
         subscription=SubscriptionSettings(
             base_url=f"https://{inventory.site.domain}",
             prefix=prefix,

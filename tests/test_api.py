@@ -198,7 +198,7 @@ extra_servers:
         load(config)
     section = """xhttp:
   path: {ref: kv/platform/vpn/xhttp-path}
-  uuid: {ref: kv/platform/vpn/xhttp-uuid}
+  shared_uuid: {ref: kv/platform/vpn/xhttp-uuid}
   block_ip: ["geoip:ru"]
 """
     path.write_text(path.read_text() + section)
@@ -214,12 +214,14 @@ extra_servers:
     assert (urlsplit(mobile).username, urlsplit(mobile).fragment) == (own, "Mobile%201")
     assert mobile.replace("fp=firefox", "fp=chrome").split("#")[0] == main.split("#")[0]
     query = parse_qs(urlsplit(xhttp).query)
-    assert urlsplit(xhttp).username == "shared-uuid"
+    assert urlsplit(xhttp).username == own
     assert (query["type"], query["path"], query["fp"]) == (["xhttp"], ["/secret"], ["firefox"])
     assert "flow" not in query
 
     server = xray_config(load(config).vpn, store).root
-    assert server["inbounds"][0]["settings"]["clients"] == [{"id": "shared-uuid"}]
+    assert server["inbounds"][0]["settings"]["clients"] == [
+        {"id": "shared-uuid", "email": "shared"}
+    ]
     assert server["routing"]["rules"][0]["ip"] == ["geoip:private", "geoip:ru"]
 
     service.disable(service.own_status(1).id, "cli")

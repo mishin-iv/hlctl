@@ -22,6 +22,33 @@ class Waiting(BaseModel):
     text: str
 
 
+class ServiceView(BaseModel):
+    """A container or a systemd service."""
+
+    id: str
+    name: str
+    up: bool
+    state: str
+    since: datetime | None = None
+    memory: int | None = None
+    note: str = ""
+
+
+class DiskView(BaseModel):
+    mount: str
+    used: int
+    total: int
+
+
+class HostView(BaseModel):
+    name: str
+    memory_total: int
+    memory_free: int
+    temperature: float | None = None
+    booted: datetime | None = None
+    disks: list[DiskView] = []
+
+
 class Report(BaseModel):
     """Everything at once, so a lost report is repaired by the next one."""
 
@@ -29,6 +56,8 @@ class Report(BaseModel):
     version: str
     waiting: Waiting | None = None
     problems: list[Problem] = Field(max_length=200)
+    services: list[ServiceView] = Field(default=[], max_length=200)
+    host: HostView | None = None
 
 
 class ReportAnswer(BaseModel):

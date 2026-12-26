@@ -31,7 +31,15 @@ from hlctl.telegram import outbox
 from hlctl.vpn import xray_api
 from hlctl.vpn.backend import BackendClient, VpnBackend
 from hlctl.vpn.groups import ACTIVE_WINDOW, migration_groups
-from hlctl.vpn.views import AccessView, DayUsage, ImportView, MigrationView, PersonView, Usage
+from hlctl.vpn.views import (
+    AccessView,
+    DayUsage,
+    EventView,
+    ImportView,
+    MigrationView,
+    PersonView,
+    Usage,
+)
 
 _TAG_ALPHABET = string.ascii_lowercase + string.digits
 # The old bot stored every user without a Telegram username under this name.
@@ -326,6 +334,40 @@ class VpnService:
                 .order_by(Traffic.day)
             )
             return [DayUsage(day=d.isoformat(), up=up, down=down) for d, up, down in rows]
+
+    def totals(self, days: int) -> list[DayUsage]:
+        """Everybody's traffic per day. Days before the first record are left out."""
+        since = (now() - timedelta(days=days - 1)).date()
+        with Session(self._engine) as db:
+            rows = db.execute(
+                select(Traffic.day, func.sum(Traffic.up_bytes), func.sum(Traffic.down_bytes))
+                .where(Traffic.day >= since)
+                .group_by(Traffic.day)
+                .order_by(Traffic.day)
+            )
+            return [DayUsage(day=d.isoformat(), up=up, down=down) for d, up, down in rows]
+
+    def events(self, limit: int) -> list[EventView]:
+        """The latest news, without the steps that only matter in the log."""
+        with Session(self._engine) as db:
+            rows = db.scalars(
+                select(Event)
+                .where(Event.action.not_in(["create-client"]))
+                .order_by(Event.id.desc())
+                .limit(limit)
+            )
+            return [
+                EventView(ts=e.ts, action=e.action, subject=self._subject(db, e.subject))
+                for e in rows
+            ]
+
+    @staticmethod
+    def _subject(db: Session, subject: str) -> str:
+        kind, _, number = subject.partition(":")
+        if kind != "person":
+            return subject
+        person = db.get(Person, int(number))
+        return label(person) if person else "someone"
 
     # Background and public endpoint
 

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}VPN people{% endblock %}
+{% macro link(show_, person_=none) %}/people?{{ {"q": q, "show": show_, "person": person_ or ""}|dictsort|selectattr(1)|list|urlencode }}{% endmacro %}
+{% block main %}
+<h1>{{ headline }}</h1>
+<form class="bar" action="/people"><input class="field" name="q" type="search" value="{{ q }}" maxlength="100" placeholder="Name or @username" aria-label="Find someone"><input type="hidden" name="show" value="{{ show }}"><button class="btn">Find</button>
+<div class="pick">{% for key, title, count in filters %}<a href="{{ link(key) }}"{% if key == show %} aria-current="true"{% endif %}>{{ title }} {{ count }}</a>{% endfor %}</div></form>
+<div class="sheet"><table><thead><tr><th>Person</th><th>Access</th><th class="num">This month</th><th class="num hide">Link last fetched</th></tr></thead><tbody>
+{% for row in rows %}{% set open = row.id == opened %}<tr id="p{{ row.id }}"{% if open %} class="open"{% endif %}><td><a href="{{ link(show, none if open else row.id) }}#p{{ row.id }}">{{ row.name }}</a>{% if row.username %}<br><span class="q">{{ row.username }}</span>{% endif %}</td><td{% if row.person.status == "pending" %} class="wait"{% elif row.person.status == "disabled" %} class="q"{% endif %}>{{ row.access }}</td><td class="num">{{ row.month }}</td><td class="num hide">{{ ago(row.person.last_fetch_at) if row.person.last_fetch_at else "" }}</td></tr>
+{% if open %}<tr class="open"><td colspan="4">{% if chart.bars %}<p class="q">{{ chart.unit }} per day, last 14 days</p>{% include "bars.html" %}{% else %}<p class="q">No traffic in the last 14 days.</p>{% endif %}
+<p class="q">{% if row.person.has_subscription %}{{ row.person.devices }} {{ "device" if row.person.devices == 1 else "devices" }}{% if row.person.last_client_app %}, last app {{ row.person.last_client_app.split("/")[:2]|join(" ") }}{% endif %}. {% endif %}Known since {{ row.person.created_at|utc("%d %b %Y") }}.</p></td></tr>{% endif %}
+{% else %}<tr><td colspan="4" class="q">Nobody matches.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

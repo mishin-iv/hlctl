@@ -220,3 +220,15 @@ def test_health_file_is_checked(config):
 def test_a_mistyped_address_is_a_problem_not_a_crash() -> None:
     found = checks.http({"wiki": "https://example.org:port/"})
     assert [p.key for p in found] == ["http:wiki"]
+
+
+def test_services_and_host_only_for_the_web_interface(monitor, config):
+    assert monitor.host().name == "pi0"  # from nodes/, not the host name
+    monitor._docker.containers = lambda *_: [
+        Container("hl-api", None, None, "x", True, None, None),
+    ]
+    assert "VPN links" in [s.name for s in monitor.services()]
+    (config / "web.yaml").unlink()
+    monitor._reload()
+    assert monitor.host() is None
+    assert monitor.services() == []

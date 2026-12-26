@@ -21,8 +21,10 @@ from hlctl.agent.views import (
     ReportAnswer,
     ServerStatus,
 )
+from hlctl.api import overview as overviews
 from hlctl.api.db import PersonStatus
 from hlctl.api.settings import Scope, TokenSettings
+from hlctl.api.views import Overview
 from hlctl.api.watch import Watch
 from hlctl.errors import BackendError, ConflictError, HlctlError, NotFoundError
 from hlctl.telegram.outbox import Outbox
@@ -44,11 +46,12 @@ _bearer = HTTPBearer()
 
 
 class RequireScope:
-    """Dependency that checks the bearer token and returns the caller's name."""
+    """Dependency that checks the bearer token and returns the caller's name.
+    One of the scopes is enough."""
 
-    def __init__(self, tokens: list[TokenSettings], scope: Scope) -> None:
+    def __init__(self, tokens: list[TokenSettings], *scopes: Scope) -> None:
         self._tokens = tokens
-        self._scope: Scope = scope
+        self._scopes = set(scopes)
 
     def __call__(
         self, credentials: Annotated[HTTPAuthorizationCredentials, Depends(_bearer)]
@@ -56,7 +59,7 @@ class RequireScope:
         digest = hashlib.sha256(credentials.credentials.encode()).hexdigest()
         for token in self._tokens:
             if hmac.compare_digest(token.sha256, digest):
-                if self._scope not in token.scopes:
+                if self._scopes.isdisjoint(token.scopes):
                     raise HTTPException(403, "this token may not do that")
                 return token.client
         raise HTTPException(401, "unknown token")
@@ -90,6 +93,7 @@ def create_private_app(
     admin_caller = RequireScope(tokens, "vpn:admin")
     own = [Depends(RequireScope(tokens, "vpn:self"))]
     admin = [Depends(admin_caller)]
+    reader = [Depends(RequireScope(tokens, "vpn:admin", "read"))]
 
     sender = RequireScope(tokens, "telegram:send")
 
@@ -119,7 +123,7 @@ def create_private_app(
     def own_reset(body: SelfReset) -> AccessView:
         return service.reset_own(body.telegram_id)
 
-    @app.get("/v1/vpn/people", dependencies=admin)
+    @app.get("/v1/vpn/people", dependencies=reader)
     def people(q: str = "", status: PersonStatus | None = None) -> list[PersonView]:
         return service.people(q, status)
 
@@ -135,7 +139,7 @@ def create_private_app(
     def access(person_id: int) -> AccessView:
         return service.access(person_id)
 
-    @app.get("/v1/vpn/people/{person_id}/traffic", dependencies=admin)
+    @app.get("/v1/vpn/people/{person_id}/traffic", dependencies=reader)
     def traffic(person_id: int, days: Annotated[int, Query(ge=1, le=366)] = 30) -> list[DayUsage]:
         return service.daily(person_id, days)
 
@@ -193,6 +197,10 @@ def create_private_app(
     @app.post("/v1/vpn/broadcasts/{broadcast_id}/send", dependencies=admin)
     def send_broadcast(broadcast_id: int, body: SendBroadcast) -> BroadcastView:
         return outbox.send(broadcast_id, body.audience)
+
+    @app.get("/v1/overview", dependencies=reader)
+    def overview() -> Overview:
+        return overviews.build(service, outbox, watch)
 
     agent = [Depends(RequireScope(tokens, "agent"))]
     agent_admin_caller = RequireScope(tokens, "agent:admin")

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ headline }}{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="60">{% endblock %}
+{% block main %}
+<h1>{{ headline }}</h1>
+{% if view.server.alerts or view.server.approval %}<ul class="todo">
+{% for alert in view.server.alerts %}<li class="bad">{{ alert.text }} <span class="q">since {{ alert.since|utc }}{{ ", muted" if alert.muted }}</span></li>{% endfor %}
+{% if view.server.approval and view.server.approval.state == "waiting" %}<li class="wait">A change of {{ view.server.approval.names }} waits for approval. <a href="/changes">See the plan</a></li>{% endif %}
+</ul>{% endif %}
+<div class="sheet"><header><h2>Services</h2>
+<span class="q">{{ view.services|selectattr("up")|list|length }} of {{ view.services|length }} up{% if view.server.seen_at %}, checked {{ ago(view.server.seen_at) }}{% endif %}</span></header>
+{% if view.services %}<table class="svcs"><thead><tr><th>Service</th><th>State</th><th class="hide">Now</th><th class="num">Memory</th><th class="num hide">Up since</th></tr></thead><tbody>
+{% for s in view.services %}<tr><td>{{ s.name }}{% if s.note %}<br class="show"><span class="q show">{{ s.note }}</span>{% endif %}</td><td class="{{ "good" if s.up else "bad" }}">{{ s.state }}</td><td class="hide">{{ s.note }}</td><td class="num">{{ s.memory|size if s.memory else "" }}</td><td class="num hide">{{ s.since|utc("%d %b") if s.since else "" }}</td></tr>
+{% endfor %}</tbody></table>{% else %}<p class="pad q">The agent has not sent its list yet. It comes every minute.</p>{% endif %}</div>
+<div class="two">
+<div class="sheet"><header><h2>VPN traffic per day</h2><span class="q">{{ chart.unit }}, everybody together, UTC days</span></header>
+<div class="pad">{% include "bars.html" %}</div></div>
+<div class="sheet"><header><h2>Latest</h2><span class="q">UTC</span></header><ul class="log">
+{% for event, text, bad in events %}<li><span class="q num">{{ event.ts|utc }}</span><span{% if bad %} class="bad"{% endif %}>{{ text }}</span></li>
+{% else %}<li><span></span><span class="q">Nothing yet</span></li>{% endfor %}</ul></div>
+</div>
+{% if view.host %}<div class="sheet dev"><p><span class="tape">{{ view.host.name }}</span>
+<span class="q">{{ (view.host.memory_total - view.host.memory_free)|size }} of {{ view.host.memory_total|size }} memory in use{% if view.host.temperature %}, {{ view.host.temperature|round|int }} °C{% endif %}{% if view.host.booted %}, up since {{ view.host.booted|utc("%d %b") }}{% endif %}</span></p>
+<div class="mem" role="img" aria-label="Memory by service, listed below">{% for part in memory %}<i{% if part.name == "Free" %} class="free"{% elif part.name == "System" %} class="sys"{% endif %} style="width:{{ part.percent }}%" title="{{ part.name }}: {{ part.bytes|size }}"></i>{% endfor %}</div>
+<p class="q">{% for part in memory %}{{ part.name }} {{ part.bytes|size }}{{ ", " if not loop.last }}{% endfor %}</p>
+<p class="q">Disks: {% for disk in view.host.disks %}{{ disk.mount }} {{ disk.used|size }} of {{ disk.total|size }}{{ ", " if not loop.last }}{% endfor %}</p></div>{% endif %}
+{% endblock %}

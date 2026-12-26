@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.4.0; dir=/var/lib/hl/hlctl
+v=0.5.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -134,6 +134,26 @@ docker compose -f src/hlctl/deploy/hl-telegram.yaml up -d
 
 Telegram gives updates to one program per token. If a token is in use elsewhere, stop that program first, or leave the bot out of `telegram/bots.yaml` for now.
 
+### Web interface
+
+Read-only pages for the admins: which services are up and what they use, VPN traffic, changes and their plans, and the people on the VPN. The page has no scripts and shows no links or keys, and its token can't change anything: approvals stay in the admin bot.
+
+A `web.yaml` in the config repo turns it on and names the services. Containers it doesn't list come last, under their own name.
+
+```yaml
+apiVersion: hl/v1
+kind: Web
+services:
+  hl-api: VPN links
+  nginx.service: Web server
+```
+
+The container `hl-web` needs the agent, listens on 127.0.0.1:8095 and has no login of its own, so don't put it behind a public web server as it is. Open it through SSH:
+
+```sh
+ssh -L 8095:127.0.0.1:8095 server    # then http://localhost:8095
+```
+
 ### Extra servers
 
 `extra_servers` in `vpn/xray.yaml` adds entries to every subscription, for example with another TLS fingerprint. An entry with `transport: xhttp` gets through some mobile networks that break the normal handshake. It needs the `xhttp` section and a second container:
@@ -188,6 +208,10 @@ Try the new server first, then set `listed: true`. Apps pick the new key up at t
 ### From v0.3 to v0.4
 
 `block_sites` and `block_ip` moved from the `xhttp` section of `vpn/xray.yaml` to the top level, because every server of hlctl uses them now. Change that in the same commit as `hl.lock`.
+
+### From v0.4 to v0.5
+
+Nothing to do. Add `web.yaml` when you want the web interface.
 
 ## Everyday commands
 

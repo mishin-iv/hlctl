@@ -1,0 +1,8 @@
+apiVersion: hl/v1
+kind: Web
+services:
+  hl-tcp: VPN server
+  hl-xhttp: VPN alternative server
+  hl-api: VPN links
+  hl-telegram: Telegram bots
+  nginx.service: Web server

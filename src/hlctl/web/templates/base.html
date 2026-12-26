@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}hlctl{% endblock %}</title>
+{% block head %}{% endblock %}
+<link rel="stylesheet" href="/static/style.css?{{ version }}"></head><body>
+<div class="top"><div><a class="tape" href="/">hl</a><nav aria-label="Main">
+{%- for key, path, name in [("overview", "/", "Overview"), ("changes", "/changes", "Changes"), ("people", "/people", "VPN people")] %}
+<a href="{{ path }}"{% if here == key %} aria-current="page"{% endif %}>{{ name }}</a>
+{%- endfor %}</nav></div></div>
+<main>{% block main %}{% endblock %}</main>
+</body></html>

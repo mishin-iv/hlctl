@@ -97,6 +97,12 @@ class FakeMonitor:
     def look(self):
         return self.problems
 
+    def services(self):
+        return []
+
+    def host(self):
+        return None
+
     def report(self, report):
         self.reports.append(report)
         return ReportAnswer(approved=self.approved)

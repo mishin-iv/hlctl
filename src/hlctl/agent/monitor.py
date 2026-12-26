@@ -50,18 +50,18 @@ class Monitor:
         return self._checks.run()
 
     def services(self) -> list[ServiceView]:
-        """For the web interface. Without it nothing is collected."""
-        web = self._inventory.web if self._inventory else None
-        if web is None:
+        """For the web interface and the metrics. Without both nothing is collected."""
+        if self._inventory is None or not self._inventory.observed:
             return []
+        web = self._inventory.web
         try:
-            return services.services(self._docker, web.services)
+            return services.services(self._docker, web.services if web else {})
         except (HlctlError, OSError, KeyError, ValueError, SubprocessError) as exc:
             log.warning("can't list the services: %s", type(exc).__name__)
             return []
 
     def host(self) -> HostView | None:
-        if self._inventory is None or self._inventory.web is None:
+        if self._inventory is None or not self._inventory.observed:
             return None
         try:
             host = services.host()

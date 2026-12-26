@@ -2,6 +2,7 @@
 
 import json
 from importlib.resources import files
+from pathlib import PurePosixPath
 from typing import Any, cast
 
 import yaml
@@ -12,7 +13,9 @@ from hlctl.api import settings as api_settings
 from hlctl.engine.template import Placeholders
 from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
-from hlctl.inventory.models import GenerateSpec, GeoFiles
+from hlctl.inventory.models import GenerateSpec, GeoFiles, Monitoring
+from hlctl.monitoring import config as monitoring
+from hlctl.secrets.store import SecretStore
 from hlctl.telegram import settings as telegram_settings
 from hlctl.vpn.xray import tcp_config, xhttp_config
 from hlctl.web import settings as web_settings
@@ -102,8 +105,10 @@ def render(inventory: Inventory) -> Render:
         settings = telegram_settings.build(inventory, store)
         projects.append(_project("hl-telegram", "bots.json", settings))
     if inventory.web is not None:
-        settings = web_settings.build(store)
+        settings = web_settings.build(inventory.web, store)
         projects.append(_project("hl-web", "web.json", settings))
+    if inventory.monitoring is not None:
+        projects.append(_monitoring(inventory.monitoring, store))
     return Render(
         projects=projects,
         generated=store.generated,
@@ -134,9 +139,33 @@ def _project(
     )
 
 
-def _compose(name: str) -> str:
+def _monitoring(settings: Monitoring, store: SecretStore) -> Project:
+    name = monitoring.NAME
+    run = f"/var/lib/hl/run/{name}"
+    texts = monitoring.files(store)
+    # Every folder by itself, so all of them belong to the containers' user.
+    inner = {str(folder) for path in texts for folder in PurePosixPath(path).parents} - {"."}
+    folders = [run, *(f"{run}/{path}" for path in sorted(inner))]
+    folders += ["/var/lib/hl/victoria", "/var/lib/hl/grafana"]
+    compose = _compose(name, {"hl-victoria": [monitoring.retention(settings)]})
+    return Project(
+        name=name,
+        folders=[Folder(path=path, owner=CONTAINER_UID) for path in folders],
+        files=[
+            *(
+                File(path=f"{run}/{path}", text=text, mode=0o400, owner=CONTAINER_UID)
+                for path, text in texts.items()
+            ),
+            File(path=compose_path(name), text=compose),
+        ],
+    )
+
+
+def _compose(name: str, arguments: dict[str, list[str]] | None = None) -> str:
     source = files("hlctl.deploy").joinpath(f"{name}.yaml").read_text(encoding="utf-8")
     document = cast(dict[str, Any], yaml.safe_load(source))
+    for service, more in (arguments or {}).items():
+        document["services"][service]["command"] += more
     for service in document["services"].values():
         if service["image"].startswith(f"{IMAGE}:"):
             service["image"] = f"{IMAGE}:v{__version__}"

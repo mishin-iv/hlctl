@@ -46,6 +46,7 @@ _TAG_ALPHABET = string.ascii_lowercase + string.digits
 SHARED_LEGACY_NAME = "none"
 # Names of clients made by hlctl. Telegram usernames can't contain a hyphen.
 OWN_PREFIX = "p-"
+PANEL = "3x-ui"  # the server behind the panel, under the name of its container
 log = logging.getLogger("hlctl.vpn")
 
 
@@ -68,6 +69,11 @@ def label(person: Person) -> str:
     return person.display_name or f"person {person.id}"
 
 
+def _unique_label(person: Person) -> str:
+    """Two people may have the same name, but never the same user name."""
+    return label(person) if person.username else f"{label(person)} ({person.id})"
+
+
 class VpnService:
     """All changes run under one lock: hl-api is a single process, and a change
     touches both the VPN server and the database."""
@@ -85,6 +91,8 @@ class VpnService:
         self._backend = backend
         self._servers = servers or {}
         self._down: set[str] = set()
+        # Since the start of this process, for the metrics.
+        self._moved: dict[str, tuple[int, int]] = {}
         self._base = subscription_base.rstrip("/")
         self._lock = RLock()
 
@@ -347,6 +355,26 @@ class VpnService:
             )
             return [DayUsage(day=d.isoformat(), up=up, down=down) for d, up, down in rows]
 
+    def person_bytes(self) -> dict[str, tuple[int, int]]:
+        """Everything each person has used since the first record."""
+        with Session(self._engine) as db:
+            rows = db.execute(
+                select(Person, func.sum(Traffic.up_bytes), func.sum(Traffic.down_bytes))
+                .join(Client, Client.person_id == Person.id)
+                .join(Traffic, Traffic.client_id == Client.id)
+                .group_by(Person.id)
+            )
+            return {_unique_label(p): (int(up), int(down)) for p, up, down in rows}
+
+    def server_bytes(self) -> dict[str, tuple[int, int]]:
+        """What each VPN server has moved since this process started."""
+        with self._lock:
+            return dict(self._moved)
+
+    def _move(self, server: str, up: int, down: int) -> None:
+        before = self._moved.get(server, (0, 0))
+        self._moved[server] = (before[0] + up, before[1] + down)
+
     def events(self, limit: int) -> list[EventView]:
         """The latest news, without the steps that only matter in the log."""
         with Session(self._engine) as db:
@@ -396,16 +424,17 @@ class VpnService:
         except BackendError as exc:
             self._note(name, exc)
             return 0
+        self._move(name, sum(up for up, _ in used.values()), sum(down for _, down in used.values()))
         clients = db.scalars(select(Client).where(Client.email.in_(used)))
         return sum(self._count(db, client, *used[client.email], today) for client in clients)
 
-    @staticmethod
-    def _add_usage(db: Session, client: Client, remote: BackendClient, today: date) -> int:
+    def _add_usage(self, db: Session, client: Client, remote: BackendClient, today: date) -> int:
         # A counter that went down was reset on the server: count from zero.
         up = remote.up - client.seen_up if remote.up >= client.seen_up else remote.up
         down = remote.down - client.seen_down if remote.down >= client.seen_down else remote.down
         client.seen_up, client.seen_down = remote.up, remote.down
-        return VpnService._count(db, client, up, down, today)
+        self._move(PANEL, up, down)
+        return self._count(db, client, up, down, today)
 
     @staticmethod
     def _count(db: Session, client: Client, up: int, down: int, today: date) -> int:

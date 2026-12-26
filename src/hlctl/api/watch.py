@@ -1,7 +1,7 @@
 """Reports from the agent: tells the admins what is wrong, once, and passes on their answers."""
 
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from hlctl.telegram.outbox import put
 
 REPEAT = timedelta(hours=4)
 SILENCE = timedelta(minutes=20)  # longer than an apply that waits and goes back
+FRESH = timedelta(minutes=5)
 APPROVAL_REMINDER = timedelta(days=1)
 SILENT = Problem(key="agent", text="The hlctl agent on the server is silent.")
 
@@ -33,11 +34,17 @@ class Watch:
         # The agent's last look at the server. Kept in memory: a new one comes every minute.
         self.services: list[ServiceView] = []
         self.host: HostView | None = None
+        self._reported: datetime | None = None
+
+    @property
+    def fresh(self) -> bool:
+        """Whether `services` still says how it is now."""
+        return self._reported is not None and now() - self._reported < FRESH
 
     # From the agent
 
     def report(self, report: Report) -> ReportAnswer:
-        self.services, self.host = report.services, report.host
+        self.services, self.host, self._reported = report.services, report.host, now()
         with Session(self._engine) as db, db.begin():
             seen = db.get(AgentReport, 1) or AgentReport(id=1)
             seen.seen_at, seen.applied, seen.version = now(), report.applied, report.version

@@ -229,6 +229,7 @@ def test_services_and_host_only_for_the_web_interface(monitor, config):
     ]
     assert "VPN links" in [s.name for s in monitor.services()]
     (config / "web.yaml").unlink()
+    monitor._loaded = None  # as after a new commit
     monitor._reload()
     assert monitor.host() is None
     assert monitor.services() == []

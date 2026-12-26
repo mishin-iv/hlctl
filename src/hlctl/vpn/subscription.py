@@ -21,22 +21,41 @@ class LinkSettings(BaseModel):
     flow: str
 
 
-def vless_link(link: LinkSettings, uuid: str, title: str) -> str:
+def vless_link(link: LinkSettings, uuid: str, title: str, xhttp_path: str | None = None) -> str:
+    # Vision (the flow) works on plain TCP only.
+    transport = (
+        {"type": "xhttp", "path": xhttp_path, "mode": "auto"}
+        if xhttp_path
+        else {"type": "tcp", "flow": link.flow}
+    )
     query = urlencode(
         {
-            "type": "tcp",
+            **transport,
             "security": "reality",
             "pbk": link.public_key,
             "fp": link.fingerprint,
             "sni": link.server_name,
             "sid": link.short_id,
             "spx": link.spider_x,
-            "flow": link.flow,
         },
         quote_via=quote,
         safe="",
     )
     return f"vless://{quote(uuid, safe='')}@{link.host}:{link.port}?{query}#{quote(title, safe='')}"
+
+
+class ExtraLink(BaseModel):
+    """Differences from the main link. `uuid` and `xhttp_path` are set for XHTTP only."""
+
+    name: str
+    fingerprint: str
+    uuid: str | None = None
+    xhttp_path: str | None = None
+
+
+def extra_link(link: LinkSettings, extra: ExtraLink, uuid: str) -> str:
+    changed = link.model_copy(update={"fingerprint": extra.fingerprint})
+    return vless_link(changed, extra.uuid or uuid, extra.name, extra.xhttp_path)
 
 
 def _b64(value: str) -> str:

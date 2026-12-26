@@ -69,6 +69,20 @@ docker compose -f deploy/telegram.compose.yaml up -d
 
 Telegram gives updates to one program per token. If a token is in use elsewhere, stop that program first, or leave the bot out of `telegram/bots.yaml` for now.
 
+### Extra servers for tests
+
+`extra_servers` in `vpn/xray.yaml` adds entries to every subscription, for example with another TLS fingerprint. An entry with `transport: xhttp` needs the `xhttp` section and a second container:
+
+```sh
+install -d -o 10001 -g 10001 -m 700 /var/lib/hl/run/hl-xhttp
+hlctl secret set kv/platform/vpn/xhttp-path    # /something-random
+hlctl secret set kv/platform/vpn/xhttp-uuid
+hlctl vpn render-xhttp -c /etc/hl/config --out /var/lib/hl/run/hl-xhttp/xhttp.json --owner 10001
+docker compose -f deploy/xhttp.compose.yaml up -d
+```
+
+Then set the default fallback of the main inbound to `127.0.0.1:8092`. Everyone shares the XHTTP key: it has no statistics per person, and disabling a person doesn't cut it off. Remove it when the test is over.
+
 ### From v0.1 to v0.2
 
 1. Copy the database: `hlctl api backup`. v0.1 can't open it after the upgrade, so going back means restoring this copy.

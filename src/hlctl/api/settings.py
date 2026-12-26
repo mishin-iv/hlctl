@@ -10,10 +10,10 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from hlctl.errors import ConfigError, SecretError
 from hlctl.inventory.loader import Inventory
-from hlctl.inventory.models import GenerateSpec, HappRouting
+from hlctl.inventory.models import GenerateSpec, HappRouting, VpnServer
 from hlctl.secrets.store import SecretStore
 from hlctl.telegram.outbox import ScheduleSettings
-from hlctl.vpn.subscription import LinkSettings
+from hlctl.vpn.subscription import ExtraLink, LinkSettings
 
 Scope = Literal["vpn:self", "vpn:admin", "telegram:send"]
 
@@ -72,11 +72,23 @@ class ApiSettings(Frozen):
     tokens: list[TokenSettings]
     threexui: ThreexuiSettings
     link: LinkSettings
+    extra_links: list[ExtraLink] = []
     subscription: SubscriptionSettings
     people: list[ConfigPerson]
     admins: list[int] = []
     schedules: list[ScheduleSettings] = []
     poll_seconds: int = 300
+
+
+def _extra_links(vpn: VpnServer, store: SecretStore) -> list[ExtraLink]:
+    links: list[ExtraLink] = []
+    for server in vpn.extra_servers:
+        link = ExtraLink(name=server.name, fingerprint=server.fingerprint)
+        if server.transport == "xhttp" and vpn.xhttp is not None:
+            link.uuid = store.get(vpn.xhttp.uuid.ref)
+            link.xhttp_path = store.get(vpn.xhttp.path.ref)
+        links.append(link)
+    return links
 
 
 def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
@@ -116,6 +128,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             spider_x=vpn.link.spider_x,
             flow=vpn.link.flow,
         ),
+        extra_links=_extra_links(vpn, store),
         subscription=SubscriptionSettings(
             base_url=f"https://{inventory.site.domain}",
             prefix=prefix,
@@ -145,7 +158,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
     )
 
 
-def write(settings: Frozen, path: Path, owner: int | None) -> None:
+def write(settings: BaseModel, path: Path, owner: int | None) -> None:
     """Write atomically, readable only by `owner`."""
     temporary = path.with_name(f".{path.name}.tmp")
     temporary.unlink(missing_ok=True)

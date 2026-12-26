@@ -16,6 +16,7 @@ from hlctl.inventory.loader import load
 from hlctl.inventory.models import GenerateSpec
 from hlctl.secrets.store import DEFAULT_ROOT, SecretStore
 from hlctl.vpn import geo
+from hlctl.vpn.xhttp import xray_config
 
 app = typer.Typer(no_args_is_help=True, help="Homelab as code.", pretty_exceptions_enable=False)
 secret_app = typer.Typer(no_args_is_help=True, help="Manage the local secret store.")
@@ -303,6 +304,18 @@ def vpn_import_legacy(ctx: typer.Context) -> None:
     typer.echo(f"{view['imported']} imported, {view['known']} known already")
     if view["unowned"]:
         typer.echo("Without an owner: " + ", ".join(view["unowned"]))
+
+
+@vpn_app.command("render-xhttp")
+def vpn_render_xhttp(
+    out: Annotated[Path, typer.Option(help="Xray config to write.")],
+    config: ConfigDir = Path(),
+    secrets: SecretsDir = DEFAULT_ROOT,
+    owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
+) -> None:
+    """Write the config of the XHTTP test container."""
+    api_settings.write(xray_config(load(config).vpn, SecretStore(secrets)), out, owner)
+    typer.echo(f"wrote {out}")
 
 
 @vpn_app.command("fetch-geo")

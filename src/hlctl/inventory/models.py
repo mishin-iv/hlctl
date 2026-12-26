@@ -187,3 +187,22 @@ class Schedules(Document):
 
     kind: Literal["Schedules"]
     items: list[ScheduleItem]
+
+
+class BotConfig(Strict):
+    token: SecretRef
+
+
+class TelegramBots(Document):
+    """The bots to run. Leave one out while its token is still used elsewhere."""
+
+    kind: Literal["TelegramBots"]
+    language: str = Field(pattern=r"^[a-z]{2}$")
+    public: BotConfig | None = None
+    admin: BotConfig | None = None
+
+
+class TextsFile(Document):
+    kind: Literal["Texts"]
+    language: str = Field(pattern=r"^[a-z]{2}$")
+    texts: dict[TextKey, str]

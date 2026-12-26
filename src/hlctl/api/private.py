@@ -97,9 +97,13 @@ def create_private_app(
     def request_access(body: SelfRequest) -> AccessView:
         return service.request_access(body.telegram_id, body.username, body.name)
 
+    @app.get("/v1/vpn/self", dependencies=own)
+    def own_access(telegram_id: int) -> AccessView:
+        return service.own_access(telegram_id)
+
     @app.get("/v1/vpn/self/status", dependencies=own)
     def own_status(telegram_id: int) -> PersonView:
-        return service.own_access(telegram_id)
+        return service.own_status(telegram_id)
 
     @app.post("/v1/vpn/self/reset", dependencies=own)
     def own_reset(body: SelfReset) -> AccessView:

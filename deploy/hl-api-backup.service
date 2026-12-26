@@ -9,4 +9,4 @@ ExecStartPre=/usr/bin/mkdir -p /mnt/nas/backups/hl-api
 # Runs as root because the backup disk is private to another user.
 ExecStart=/usr/bin/docker run --rm --network none --user 0:0 \
     -v /var/lib/hl/api:/data -v /mnt/nas/backups/hl-api:/backup \
-    ghcr.io/mishin-iv/hlctl:v0.1.0 api backup --database /data/hl.db --to /backup --keep 7
+    ghcr.io/mishin-iv/hlctl:v0.2.0 api backup --database /data/hl.db --to /backup --keep 7

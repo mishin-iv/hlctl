@@ -1,0 +1,62 @@
+# Jinja2 templates; the result is Telegram HTML (<b>, <i>, <a href="…">, <code>).
+# `hlctl validate` reports missing keys, unknown variables and unsupported tags.
+apiVersion: hl/v1
+kind: Texts
+language: en
+texts:
+  start: |
+    Hello! This bot gives you access to the VPN.
+
+    Press the button to get your personal link.
+  help: |
+    /get: your link
+    /status: your traffic and last update
+    /reset: replace the link if someone else has it
+
+  # url: the personal link. migrating: they also have a key from before.
+  access: |
+    Your personal link. Please don't share it.
+
+    <code>{{ url }}</code>
+
+    1. Install <a href="https://www.happ.su/">Happ</a>.
+    2. Copy the link, open Happ and choose “Add from clipboard”.
+    {% if migrating %}
+
+    Your old profile still works. Delete it once the new one connects.
+    {% endif %}
+  qr_caption: Or scan this code with the app on another device.
+
+  pending: Your request is waiting for approval. I will write to you.
+  approved: Your access is ready.
+  declined: Sorry, your request was declined.
+  disabled: Your access is switched off.
+  no_access: You don't have a link yet. Send /get to ask for one.
+
+  # traffic_gb: number. last_update: text, empty if never. devices: number.
+  # old_key_only: they have a key from before and no link yet.
+  status: |
+    This month: {{ traffic_gb }} GB
+    {% if old_key_only %}
+    You still use an old key. Send /get for your new link.
+    {% else %}
+    Last update: {{ last_update or "never" }}
+    Devices: {{ devices }}
+    {% endif %}
+
+  reset_question: |
+    Replace your link? The old one stops working at once, on every device.
+  reset_done: Done. The old link no longer works.
+  reset_cancelled: Nothing was changed.
+  error: Something went wrong. Please try again in a few minutes.
+
+  button_get: Get my link
+  button_reset: Replace the link
+  button_cancel: Cancel
+  command_get: Get your link
+  command_status: Traffic and last update
+  command_reset: Replace your link
+  command_help: What this bot can do
+
+  # Used by telegram/schedules.yaml.
+  good_morning: Good morning!

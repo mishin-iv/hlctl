@@ -1,0 +1,22 @@
+[Unit]
+Description=hlctl agent: plans pull requests and applies what is merged
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+# HL_AGENT_REPO=owner/config-repo
+EnvironmentFile=/etc/hl/agent.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/var/lib/hl/hlctl/current/.venv/bin/hlctl agent run
+# It ends by itself to start as a newer version.
+Restart=always
+RestartSec=10
+# A stop waits for a running apply instead of cutting it off.
+KillMode=mixed
+TimeoutStopSec=15min
+UMask=0077
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

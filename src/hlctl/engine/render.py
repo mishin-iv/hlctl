@@ -12,11 +12,12 @@ from hlctl.api import settings as api_settings
 from hlctl.engine.template import Placeholders
 from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
-from hlctl.inventory.models import GenerateSpec
+from hlctl.inventory.models import GenerateSpec, GeoFiles
 from hlctl.telegram import settings as telegram_settings
 from hlctl.vpn.xhttp import xray_config
 
 CONTAINER_UID = 10001
+GEO = "/var/lib/hl/geo"
 CONFIG_LABEL = "hl.config"
 PROJECT_LABEL = "hl.project"
 # Filled in at apply: a hash of the project's files. When a file or a secret changes, the
@@ -26,7 +27,8 @@ IMAGE = "ghcr.io/mishin-iv/hlctl"
 
 
 class Stored(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # Unknown keys are fine: the history may have been written by a newer version.
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
 
 class File(Stored):
@@ -51,6 +53,8 @@ class Project(Stored):
     folders: list[Folder] = []
     # A SQLite file the project migrates by itself. It is copied before an update.
     database: str | None = None
+    # VPN users notice when it restarts, so a change needs an admin's yes after merging.
+    manual: bool = False
 
     @property
     def compose_file(self) -> str:
@@ -61,6 +65,7 @@ class Render(Stored):
     projects: list[Project]
     # Secrets that hlctl creates by itself when they are missing.
     generated: dict[str, GenerateSpec] = {}
+    geo: GeoFiles | None = None
 
 
 def compose_path(project: str) -> str:
@@ -77,20 +82,22 @@ def render(inventory: Inventory) -> Render:
     projects: list[Project] = []
     if inventory.vpn.xhttp is not None:
         settings = xray_config(inventory.vpn, store)
-        projects.append(_project("hl-xhttp", "xhttp.json", settings, ["/var/lib/hl/geo"]))
+        projects.append(_project("hl-xhttp", "xhttp.json", settings, [GEO], manual=True))
     projects.append(
         _project(
             "hl-api",
             "api.json",
             api_settings.build(inventory, store),
-            ["/var/lib/hl/api", "/var/lib/hl/geo"],
+            ["/var/lib/hl/api", GEO],
             database="/var/lib/hl/api/hl.db",
         )
     )
     if inventory.bots is not None:
         settings = telegram_settings.build(inventory, store)
         projects.append(_project("hl-telegram", "bots.json", settings))
-    return Render(projects=projects, generated=store.generated)
+    return Render(
+        projects=projects, generated=store.generated, geo=inventory.subscription.geo_files
+    )
 
 
 def _project(
@@ -99,6 +106,7 @@ def _project(
     settings: BaseModel,
     data: list[str] | None = None,
     database: str | None = None,
+    manual: bool = False,
 ) -> Project:
     text = json.dumps(settings.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
     run = f"/var/lib/hl/run/{name}"
@@ -110,6 +118,7 @@ def _project(
             File(path=compose_path(name), text=_compose(name)),
         ],
         database=database,
+        manual=manual,
     )
 
 

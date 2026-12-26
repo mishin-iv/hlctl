@@ -80,6 +80,21 @@ def server(tmp_path):
     return Host(tmp_path / "server")
 
 
+@pytest.fixture(autouse=True)
+def geo_files(monkeypatch):
+    """What the server has. Nothing is downloaded."""
+    have = []
+
+    def fetch(geo, folder):
+        have.append(geo.version)
+
+    monkeypatch.setattr(
+        engine_module.geo, "outdated", lambda geo, _: [] if geo.version in have[-1:] else ["x.dat"]
+    )
+    monkeypatch.setattr(engine_module.geo, "fetch", fetch)
+    return have
+
+
 @pytest.fixture
 def engine(secrets, docker, server):
     return Engine(secrets, docker, server, sleep=lambda _: None)
@@ -198,6 +213,21 @@ def test_adopts_an_installation_made_by_hand(engine, docker, desired, server):
     assert f"update {COMPOSE} (replaces a file hlctl didn't write)" in plan
     engine.apply(desired())
     assert engine.plan(desired()).empty
+
+
+def test_geo_files_follow_the_config(config, engine, docker, desired, geo_files):
+    engine.apply(desired())
+    old = geo_files[-1]
+    edit(config, old, "209901010000")
+    assert "download x.dat" in engine.plan(desired()).text()
+    engine.apply(desired())
+    assert geo_files[-1] == "209901010000"
+    edit(config, "Demo VPN", "Broken")
+    edit(config, "209901010000", "209902020000")
+    docker.broken = {engine._fill(desired(), None).hashes["hl-api"]}
+    with pytest.raises(ApplyError, match="back as it was"):
+        engine.apply(desired())
+    assert geo_files[-1] == "209901010000"
 
 
 def test_drift_and_repair(engine, docker, desired, server):
@@ -324,6 +354,12 @@ def test_commands(config, engine, monkeypatch, tmp_path):
     assert "generation 1" in run("apply", *at, "--yes", "--commit", "abc").output
     assert "nothing to do" in run("apply", *at).output
     assert "abc" in run("generations").output
+    assert json.loads(run("plan", *at, "--json").output) == {
+        "empty": True,
+        "manual": [],
+        "markdown": "No changes.",
+    }
+    assert json.loads(run("apply", *at, "--yes", "--json").output) == {"generation": None}
     assert run("drift").exit_code == 0
     engine._host.path(API).chmod(0o644)
     assert run("drift").exit_code == 2

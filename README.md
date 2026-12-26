@@ -53,7 +53,35 @@ hlctl rollback      # back to the apply before
 - `hl.lock` in the config repo names the hlctl version. Another version refuses to work on it.
 - Only services that hlctl started are ever removed, and their data stays.
 
-These commands need Docker and root. The agent that runs them for pull requests comes next in v0.3.
+These commands need Docker and root.
+
+## The agent
+
+`hlctl agent run` follows the config repo on GitHub, so nobody has to log in to the server:
+
+1. Open a pull request. Within a minute or two the agent comments what it would change on the server.
+2. Merge it. The agent applies it and comments the result. If a service doesn't start, everything goes back and the comment says why.
+3. A change that VPN users would notice waits after the merge, until someone runs `hlctl agent approve` on the server.
+
+The agent asks GitHub once a minute. It opens no port, and GitHub holds no key to the server. It ignores pull requests from forks.
+
+`hl.lock` names the hlctl version for each commit, so an update is a pull request too: the agent installs that version next to its own, uses it for the plan and the apply, and continues as that version if it passes a check.
+
+Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
+
+```sh
+v=0.3.0; dir=/var/lib/hl/hlctl
+install -d -m 700 $dir/$v
+curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
+(cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
+ln -s $v $dir/current
+$dir/current/.venv/bin/hlctl secret set kv/platform/github/agent-token
+echo HL_AGENT_REPO=owner/config-repo > /etc/hl/agent.env
+cp $dir/$v/deploy/hl-agent.service /etc/systemd/system/
+systemctl enable --now hl-agent
+```
+
+`hlctl agent status` shows what is applied, waiting or failed. `hlctl agent retry` tries a failed change again.
 
 ## Install on a server
 

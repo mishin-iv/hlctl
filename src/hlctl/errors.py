@@ -4,6 +4,8 @@
 class HlctlError(Exception):
     """Base class for expected failures."""
 
+    exit_code = 1
+
 
 class ConfigError(HlctlError):
     """The configuration is invalid."""

@@ -10,14 +10,25 @@ from hlctl.errors import HlctlError
 from hlctl.inventory.models import GeoFiles
 
 
+def _wanted(geo: GeoFiles) -> dict[str, str]:
+    return {"geoip.dat": geo.sha256.geoip, "geosite.dat": geo.sha256.geosite}
+
+
+def outdated(geo: GeoFiles, target_dir: Path) -> list[str]:
+    """The names of files that are missing or different."""
+    return [
+        name
+        for name, wanted in _wanted(geo).items()
+        if not (target_dir / name).is_file() or _sha256(target_dir / name) != wanted
+    ]
+
+
 def fetch(geo: GeoFiles, target_dir: Path) -> list[str]:
     """Download what is missing or different. Returns the names that changed."""
-    changed: list[str] = []
+    changed = outdated(geo, target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    for name, wanted in (("geoip.dat", geo.sha256.geoip), ("geosite.dat", geo.sha256.geosite)):
-        target = target_dir / name
-        if target.is_file() and _sha256(target) == wanted:
-            continue
+    for name in changed:
+        target, wanted = target_dir / name, _wanted(geo)[name]
         url = f"https://github.com/{geo.source}/releases/download/{geo.version}/{name}"
         temporary = target_dir / f".{name}.tmp"
         try:
@@ -37,7 +48,6 @@ def fetch(geo: GeoFiles, target_dir: Path) -> list[str]:
             raise HlctlError(f"{url}: {exc}") from exc
         finally:
             temporary.unlink(missing_ok=True)
-        changed.append(name)
     return changed
 
 

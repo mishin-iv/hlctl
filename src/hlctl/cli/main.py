@@ -313,7 +313,7 @@ def vpn_render_xhttp(
     secrets: SecretsDir = DEFAULT_ROOT,
     owner: Annotated[int | None, typer.Option(help="UID that may read the file.")] = None,
 ) -> None:
-    """Write the config of the XHTTP test container."""
+    """Write the config of the XHTTP container."""
     api_settings.write(xray_config(load(config).vpn, SecretStore(secrets)), out, owner)
     typer.echo(f"wrote {out}")
 

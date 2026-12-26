@@ -1,11 +1,12 @@
 """People, their VPN clients and their subscriptions."""
 
+import logging
 import secrets
 import string
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from threading import RLock
 from uuid import uuid4
 
@@ -25,8 +26,9 @@ from hlctl.api.db import (
     Traffic,
     now,
 )
-from hlctl.errors import ConflictError, NotFoundError
+from hlctl.errors import BackendError, ConflictError, NotFoundError
 from hlctl.telegram import outbox
+from hlctl.vpn import xray_api
 from hlctl.vpn.backend import BackendClient, VpnBackend
 from hlctl.vpn.groups import ACTIVE_WINDOW, migration_groups
 from hlctl.vpn.views import AccessView, DayUsage, ImportView, MigrationView, PersonView, Usage
@@ -36,6 +38,7 @@ _TAG_ALPHABET = string.ascii_lowercase + string.digits
 SHARED_LEGACY_NAME = "none"
 # Names of clients made by hlctl. Telegram usernames can't contain a hyphen.
 OWN_PREFIX = "p-"
+log = logging.getLogger("hlctl.vpn")
 
 
 @dataclass(frozen=True)
@@ -67,17 +70,54 @@ class VpnService:
         backend: VpnBackend,
         subscription_base: str,
         admins: Sequence[int] = (),
+        alternative: xray_api.AlternativeServer | None = None,
     ) -> None:
         self._engine = engine
         self._admins = admins
         self._backend = backend
+        self._alternative = alternative
+        self._alternative_down = False
         self._base = subscription_base.rstrip("/")
         self._lock = RLock()
 
     @contextmanager
     def _change(self) -> Generator[Session]:
-        with self._lock, Session(self._engine) as db, db.begin():
-            yield db
+        with self._lock:
+            with Session(self._engine) as db, db.begin():
+                yield db
+            self.sync_alternative()
+
+    def sync_alternative(self) -> None:
+        """Bring the second server in line with the database. A failure there must not
+        fail the change itself: this runs again every few seconds."""
+        if self._alternative is None:
+            return
+        with self._lock, Session(self._engine) as db:
+            rows = db.execute(
+                select(Client.email, Client.uuid)
+                .join(Person)
+                .where(
+                    Client.kind == ClientKind.CURRENT,
+                    Client.enabled,
+                    Person.status == PersonStatus.ACTIVE,
+                )
+            )
+            wanted = {email: uuid for email, uuid in rows}
+            try:
+                changes = xray_api.sync(self._alternative, wanted, OWN_PREFIX)
+            except BackendError as exc:
+                self._note_alternative(exc)
+                return
+        self._note_alternative(None)
+        if changes:
+            log.info("second VPN server: %d client changes", changes)
+
+    def _note_alternative(self, error: BackendError | None) -> None:
+        if error and not self._alternative_down:
+            log.warning("second VPN server: %s", error)
+        elif not error and self._alternative_down:
+            log.info("second VPN server works again")
+        self._alternative_down = error is not None
 
     # People asking for themselves
 
@@ -300,14 +340,30 @@ class VpnService:
                 if remote is None:
                     continue
                 changed += self._add_usage(db, client, remote, today)
+            changed += self._record_alternative(db, today)
         return changed
 
+    def _record_alternative(self, db: Session, today: date) -> int:
+        if self._alternative is None:
+            return 0
+        try:
+            used = self._alternative.take_traffic()
+        except BackendError as exc:
+            self._note_alternative(exc)
+            return 0
+        clients = db.scalars(select(Client).where(Client.email.in_(used)))
+        return sum(self._count(db, client, *used[client.email], today) for client in clients)
+
     @staticmethod
-    def _add_usage(db: Session, client: Client, remote: BackendClient, today: object) -> int:
+    def _add_usage(db: Session, client: Client, remote: BackendClient, today: date) -> int:
         # A counter that went down was reset on the server: count from zero.
         up = remote.up - client.seen_up if remote.up >= client.seen_up else remote.up
         down = remote.down - client.seen_down if remote.down >= client.seen_down else remote.down
         client.seen_up, client.seen_down = remote.up, remote.down
+        return VpnService._count(db, client, up, down, today)
+
+    @staticmethod
+    def _count(db: Session, client: Client, up: int, down: int, today: date) -> int:
         if up == 0 and down == 0:
             return 0
         row = insert(Traffic).values(client_id=client.id, day=today, up_bytes=up, down_bytes=down)

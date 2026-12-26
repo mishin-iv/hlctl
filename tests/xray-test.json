@@ -1,0 +1,20 @@
+{
+  "log": {"loglevel": "warning"},
+  "api": {"tag": "api", "listen": "@hl-xray-test", "services": ["HandlerService", "StatsService"]},
+  "stats": {},
+  "policy": {"levels": {"0": {"statsUserUplink": true, "statsUserDownlink": true}}},
+  "inbounds": [
+    {
+      "tag": "xhttp",
+      "listen": "127.0.0.1",
+      "port": 18092,
+      "protocol": "vless",
+      "settings": {
+        "clients": [{"id": "33333333-3333-4333-8333-333333333333", "email": "shared"}],
+        "decryption": "none"
+      },
+      "streamSettings": {"network": "xhttp", "xhttpSettings": {"path": "/test"}}
+    }
+  ],
+  "outbounds": [{"protocol": "freedom"}]
+}

@@ -1,5 +1,5 @@
-# XHTTP test server. The VPN panel's main inbound hands it traffic through a fallback
-# to 127.0.0.1:8092, so it needs no port of its own on the router.
+# The second VPN server (XHTTP). The panel's main inbound hands it traffic through a
+# fallback to 127.0.0.1:8092, so it needs no port of its own on the router.
 name: hl-xhttp
 services:
   hl-xhttp:
@@ -11,7 +11,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
-    ports: ["127.0.0.1:8092:8092"]
+    network_mode: host          # listens on 127.0.0.1:8092 and an abstract socket for hl-api
     environment:
       XRAY_LOCATION_ASSET: /geo
     volumes:

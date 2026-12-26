@@ -117,11 +117,11 @@ class LinkConfig(Strict):
 
 
 class XhttpConfig(Strict):
-    """A separate Xray behind the main port's fallback. Everyone shares one key, so it
-    has no statistics per person and disabling a person doesn't cut it off: for tests only."""
+    """A separate Xray behind the main port's fallback. hl-api gives it the same people."""
 
     path: SecretRef
-    uuid: SecretRef
+    # One more key that belongs to nobody, to phase out a link that was shared.
+    shared_uuid: SecretRef | None = None
     block_sites: list[str] = []
     block_ip: list[str] = []
 

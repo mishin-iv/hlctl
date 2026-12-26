@@ -15,6 +15,8 @@ from hlctl.errors import HlctlError
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
 from hlctl.vpn.threexui import Login, ThreexuiBackend
+from hlctl.vpn.xhttp import API_TARGET, TAG
+from hlctl.vpn.xray_api import XrayServer
 
 LOOPBACK = "127.0.0.1"
 log = logging.getLogger("hlctl.api")
@@ -37,12 +39,17 @@ def poll_forever(service: VpnService, seconds: int, stop: Event) -> None:
         stop.wait(seconds)
 
 
-def tick_forever(outbox: Outbox, stop: Event) -> None:
+def tick_forever(outbox: Outbox, service: VpnService, stop: Event) -> None:
     while not stop.is_set():
         try:
             outbox.tick()
         except Exception:
             log.exception("schedules crashed")
+        try:
+            # The second server starts empty, so it is filled again soon after a restart.
+            service.sync_alternative()
+        except Exception:
+            log.exception("syncing the second VPN server crashed")
         stop.wait(20)
 
 
@@ -64,7 +71,9 @@ def serve(
         tls_verify=panel.tls_verify,
     )
     sub = settings.subscription
-    service = VpnService(engine, backend, f"{sub.base_url}/{sub.prefix}", settings.admins)
+    alternative = XrayServer(API_TARGET, TAG) if settings.xhttp else None
+    base = f"{sub.base_url}/{sub.prefix}"
+    service = VpnService(engine, backend, base, settings.admins, alternative)
     outbox = Outbox(engine, settings.admins, settings.schedules)
     stop = Event()
     service.sync_config_people([(p.telegram_id, p.name) for p in settings.people])
@@ -100,7 +109,7 @@ def serve(
     threads = [
         Thread(target=run_public, name="public"),
         Thread(target=poll_forever, args=(service, settings.poll_seconds, stop), name="poller"),
-        Thread(target=tick_forever, args=(outbox, stop), name="schedules"),
+        Thread(target=tick_forever, args=(outbox, service, stop), name="schedules"),
     ]
     for thread in threads:
         thread.start()
@@ -112,4 +121,6 @@ def serve(
         for thread in threads:
             thread.join(timeout=15)
         backend.close()
+        if alternative is not None:
+            alternative.close()
         engine.dispose()

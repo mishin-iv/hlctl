@@ -1,12 +1,19 @@
 """The `hlctl` command."""
 
+import json
+import logging
+import signal
 import sys
 from pathlib import Path
+from threading import Event
 from typing import Annotated, Any
 
 import typer
 
 from hlctl import __version__
+from hlctl.agent.agent import Agent, Files
+from hlctl.agent.github import GitHub
+from hlctl.agent.versions import Versions
 from hlctl.api import backup as api_backup
 from hlctl.api import settings as api_settings
 from hlctl.cli.client import ApiClient
@@ -31,11 +38,14 @@ app.add_typer(api_app, name="api")
 app.add_typer(vpn_app, name="vpn")
 telegram_app = typer.Typer(no_args_is_help=True, help="Run the Telegram bots.")
 app.add_typer(telegram_app, name="telegram")
+agent_app = typer.Typer(no_args_is_help=True, help="Follow the config repo on GitHub.")
+app.add_typer(agent_app, name="agent")
 
 ConfigDir = Annotated[
     Path, typer.Option("--config", "-c", envvar="HL_CONFIG", help="Path of the config repo.")
 ]
 SecretsDir = Annotated[Path, typer.Option("--secrets", envvar="HL_SECRETS")]
+AsJson = Annotated[bool, typer.Option("--json", help="For the agent.")]
 Who = Annotated[str, typer.Argument(help="Person ID, @username, Telegram ID or part of a name.")]
 
 
@@ -75,9 +85,16 @@ def render_command(
 
 
 @app.command("plan")
-def plan_command(config: ConfigDir = Path(), secrets: SecretsDir = DEFAULT_ROOT) -> None:
+def plan_command(
+    config: ConfigDir = Path(), secrets: SecretsDir = DEFAULT_ROOT, as_json: AsJson = False
+) -> None:
     """Compare the config with this server. Changes nothing."""
-    typer.echo(_engine(secrets).plan(render(load(config))).text())
+    plan = _engine(secrets).plan(render(load(config)))
+    if as_json:
+        view = {"empty": plan.empty, "manual": plan.manual, "markdown": plan.markdown()}
+        typer.echo(json.dumps(view))
+    else:
+        typer.echo(plan.text())
 
 
 @app.command("apply")
@@ -86,9 +103,16 @@ def apply_command(
     secrets: SecretsDir = DEFAULT_ROOT,
     commit: Annotated[str | None, typer.Option(help="Recorded in the history.")] = None,
     yes: Annotated[bool, typer.Option("--yes", help="Don't ask.")] = False,
+    as_json: AsJson = False,
 ) -> None:
     """Make this server match the config. Goes back by itself if a service doesn't start."""
     engine, wanted = _engine(secrets), render(load(config))
+    if as_json:
+        if not yes:
+            raise HlctlError("--json needs --yes")
+        generation = engine.apply(wanted, commit)
+        typer.echo(json.dumps({"generation": generation.number if generation else None}))
+        return
     plan = engine.plan(wanted)
     typer.echo(plan.text())
     if not (plan.empty or yes):
@@ -248,6 +272,71 @@ def telegram_health(
 
     check_health(api_settings.read(settings, TelegramSettings), alive)
     typer.echo("ok")
+
+
+# Agent
+
+Repo = Annotated[str, typer.Option(envvar="HL_AGENT_REPO", help="owner/name of the config repo.")]
+AgentDir = Annotated[Path, typer.Option("--dir", envvar="HL_AGENT_DIR")]
+AGENT_DIR = Path("/var/lib/hl/agent")
+VERSIONS_DIR = Path("/var/lib/hl/hlctl")
+AGENT_TOKEN = "kv/platform/github/agent-token"  # noqa: S105 (a path, not a secret)
+
+
+def _github(repo: str, secrets: Path) -> GitHub:
+    return GitHub(repo, SecretStore(secrets).get(AGENT_TOKEN))
+
+
+@agent_app.command("run")
+def agent_run(repo: Repo, folder: AgentDir = AGENT_DIR, secrets: SecretsDir = DEFAULT_ROOT) -> None:
+    """Plan pull requests and apply what is merged, until stopped."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stop = Event()
+
+    def end(number: int, frame: object) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGTERM, end)
+    Agent(_github(repo, secrets), Versions(VERSIONS_DIR), Files(folder)).run(stop)
+
+
+@agent_app.command("check")
+def agent_check(repo: Repo, secrets: SecretsDir = DEFAULT_ROOT) -> None:
+    """Check that this version can run here: GitHub, Docker and the history."""
+    commit = _github(repo, secrets).main()
+    engine = _engine(secrets)
+    engine.unmanaged()
+    last = engine.generations.last()
+    typer.echo(f"ok: main is {commit[:7]}, generation {last.number if last else '-'}")
+
+
+@agent_app.command("status")
+def agent_status(folder: AgentDir = AGENT_DIR) -> None:
+    """Show what is applied, waiting or failed."""
+    state = Files(folder).load()
+    typer.echo(f"applied: {state.applied or '-'}")
+    if state.problem:
+        typer.echo(f"last problem: {state.problem}")
+    if state.waiting:
+        typer.echo(f"waiting for approval: {state.waiting.commit}\n\n{state.waiting.text}")
+
+
+@agent_app.command("approve")
+def agent_approve(folder: AgentDir = AGENT_DIR) -> None:
+    """Allow the change that is waiting. It starts within a minute."""
+    files = Files(folder)
+    if (waiting := files.load().waiting) is not None:
+        typer.echo(waiting.text)
+        typer.confirm(f"Apply {waiting.commit[:7]}?", abort=True)
+    files.approve()
+
+
+@agent_app.command("retry")
+def agent_retry(folder: AgentDir = AGENT_DIR) -> None:
+    """Try a failed change again."""
+    Files(folder).retry()
 
 
 # VPN
@@ -419,4 +508,4 @@ def main() -> None:
         app()
     except HlctlError as exc:
         typer.echo(f"error: {exc}", err=True)
-        raise SystemExit(1) from None
+        raise SystemExit(exc.exit_code) from None

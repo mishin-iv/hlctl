@@ -6,7 +6,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 import yaml
@@ -17,10 +17,12 @@ from hlctl.engine.docker import Container, Docker
 from hlctl.engine.generations import Generation, Generations
 from hlctl.engine.host import Content, Host
 from hlctl.engine.plan import FileChange, Plan, ProjectChange, diff
-from hlctl.engine.render import CONFIG_HASH, File, Project, Render
+from hlctl.engine.render import CONFIG_HASH, GEO, File, Project, Render
 from hlctl.engine.template import fill, references
 from hlctl.errors import ConflictError, HlctlError, SecretError
+from hlctl.inventory.models import GeoFiles
 from hlctl.secrets.store import SecretStore
+from hlctl.vpn import geo
 
 GENERATIONS = "/var/lib/hl/generations"
 DATABASE_COPIES = "/var/lib/hl/before-apply"
@@ -28,10 +30,14 @@ LOCK = "/var/lib/hl/apply.lock"
 HEALTH_TIMEOUT = 180.0
 # A container without a health check counts as working after this long without a restart.
 SETTLE = timedelta(seconds=10)
+# The exit code when a change was tried and taken back. Trying again would not help.
+FAILED_AND_UNDONE = 3
 
 
 class ApplyError(HlctlError):
     """An apply failed. The message says what was undone."""
+
+    exit_code = FAILED_AND_UNDONE
 
 
 @dataclass
@@ -46,6 +52,7 @@ class Desired:
 
 @dataclass
 class _Undo:
+    geo: GeoFiles | None = None
     files: dict[str, Content | None] = field(default_factory=dict[str, Content | None])
     projects: list[Project] = field(default_factory=list[Project])
     schemas: dict[str, str | None] = field(default_factory=dict[str, str | None])
@@ -108,6 +115,8 @@ class Engine:
 
     def _compare(self, desired: Desired, last: Generation | None) -> Plan:
         plan = Plan(new_secrets=desired.missing)
+        if desired.render.geo:
+            plan.downloads = geo.outdated(desired.render.geo, self._host.path(GEO))
         before = _files(last.render) if last else {}
         try:
             expected = self._fill(last.render, last.secrets).files if last else {}
@@ -143,12 +152,14 @@ class Engine:
             if change is None and touched & {file.path for file in project.files}:
                 change = ProjectChange(project.name, "update", "restarts")
             if change:
-                plan.projects.append(change)
+                plan.projects.append(replace(change, manual=project.manual))
         wanted = {p.name for p in desired.render.projects}
         # Only what an earlier apply started. A label alone could come from somewhere else.
         for project in last.render.projects if last else []:
             if project.name not in wanted and self._docker.containers(project.name):
-                plan.projects.append(ProjectChange(project.name, "remove", "data stays"))
+                plan.projects.append(
+                    ProjectChange(project.name, "remove", "data stays", project.manual)
+                )
         return plan
 
     # Change
@@ -198,7 +209,7 @@ class Engine:
         for image in sorted(set(images.values())):
             self._docker.pull(image)
 
-        undo = _Undo()
+        undo = _Undo(geo=last.render.geo if last else None)
         changed = {p.name: p.action for p in plan.projects if p.action != "remove"}
         try:
             self._change(desired, plan, changed, undo)
@@ -237,6 +248,8 @@ class Engine:
         for project in desired.render.projects:
             for folder in project.folders:
                 self._host.folder(folder.path, folder.owner)
+        if desired.render.geo:
+            geo.fetch(desired.render.geo, self._host.path(GEO))
         for project in projects:
             if project.database and self._host.path(project.database).is_file():
                 undo.schemas[project.name] = self._schema(project)
@@ -263,6 +276,9 @@ class Engine:
             except (HlctlError, OSError, sqlite3.Error) as exc:
                 problems.append(str(exc))
 
+        if undo.geo:
+            old = undo.geo
+            attempt(lambda: _ignore(geo.fetch(old, self._host.path(GEO))))
         for project in reversed(undo.projects):
             attempt(lambda p=project: self._restore_database(p, undo))
         for path, content in undo.files.items():
@@ -341,6 +357,10 @@ class Engine:
             except BlockingIOError:
                 raise ConflictError("another apply is running") from None
             yield
+
+
+def _ignore(_: object) -> None:
+    pass
 
 
 def _files(render: Render) -> dict[str, File]:

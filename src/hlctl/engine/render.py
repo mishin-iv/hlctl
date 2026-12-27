@@ -10,12 +10,12 @@ from pydantic import BaseModel, ConfigDict
 
 from hlctl import __version__
 from hlctl.api import settings as api_settings
+from hlctl.dns import config as dns
 from hlctl.engine.template import Placeholders
 from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
-from hlctl.inventory.models import GenerateSpec, GeoFiles, Monitoring
+from hlctl.inventory.models import GenerateSpec, GeoFiles
 from hlctl.monitoring import config as monitoring
-from hlctl.secrets.store import SecretStore
 from hlctl.telegram import settings as telegram_settings
 from hlctl.vpn.xray import tcp_config, xhttp_config
 from hlctl.web import settings as web_settings
@@ -107,8 +107,17 @@ def render(inventory: Inventory) -> Render:
     if inventory.web is not None:
         settings = web_settings.build(inventory.web, store)
         projects.append(_project("hl-web", "web.json", settings))
+    if inventory.dns is not None:
+        node = inventory.node(inventory.dns.node)
+        more = {dns.NAME: dns.service(inventory.dns, node, inventory.site)}
+        texts = dns.files(inventory.dns, store)
+        projects.append(_ready_made(dns.NAME, texts, [dns.LISTS], more))
     if inventory.monitoring is not None:
-        projects.append(_monitoring(inventory.monitoring, store))
+        name = monitoring.NAME
+        more = {"hl-victoria": {"command": [monitoring.retention(inventory.monitoring)]}}
+        texts = monitoring.files(store, dns=inventory.dns is not None)
+        data = ["/var/lib/hl/victoria", "/var/lib/hl/grafana"]
+        projects.append(_ready_made(name, texts, data, more))
     return Render(
         projects=projects,
         generated=store.generated,
@@ -139,15 +148,15 @@ def _project(
     )
 
 
-def _monitoring(settings: Monitoring, store: SecretStore) -> Project:
-    name = monitoring.NAME
+def _ready_made(
+    name: str, texts: dict[str, str], data: list[str], more: dict[str, dict[str, Any]]
+) -> Project:
+    """A project of other people's images. `texts` are its files, `more` completes its compose
+    file."""
     run = f"/var/lib/hl/run/{name}"
-    texts = monitoring.files(store)
     # Every folder by itself, so all of them belong to the containers' user.
     inner = {str(folder) for path in texts for folder in PurePosixPath(path).parents} - {"."}
-    folders = [run, *(f"{run}/{path}" for path in sorted(inner))]
-    folders += ["/var/lib/hl/victoria", "/var/lib/hl/grafana"]
-    compose = _compose(name, {"hl-victoria": [monitoring.retention(settings)]})
+    folders = [run, *(f"{run}/{path}" for path in sorted(inner)), *data]
     return Project(
         name=name,
         folders=[Folder(path=path, owner=CONTAINER_UID) for path in folders],
@@ -156,16 +165,21 @@ def _monitoring(settings: Monitoring, store: SecretStore) -> Project:
                 File(path=f"{run}/{path}", text=text, mode=0o400, owner=CONTAINER_UID)
                 for path, text in texts.items()
             ),
-            File(path=compose_path(name), text=compose),
+            File(path=compose_path(name), text=_compose(name, more)),
         ],
     )
 
 
-def _compose(name: str, arguments: dict[str, list[str]] | None = None) -> str:
+def _compose(name: str, more: dict[str, dict[str, Any]] | None = None) -> str:
+    """`more` adds to the lists and mappings of a service."""
     source = files("hlctl.deploy").joinpath(f"{name}.yaml").read_text(encoding="utf-8")
     document = cast(dict[str, Any], yaml.safe_load(source))
-    for service, more in (arguments or {}).items():
-        document["services"][service]["command"] += more
+    for service, additions in (more or {}).items():
+        for key, value in additions.items():
+            found = document["services"][service][key]
+            document["services"][service][key] = (
+                found | value if isinstance(value, dict) else found + value
+            )
     for service in document["services"].values():
         if service["image"].startswith(f"{IMAGE}:"):
             service["image"] = f"{IMAGE}:v{__version__}"

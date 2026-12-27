@@ -3,6 +3,8 @@
 from hlctl.api.db import PersonStatus, now
 from hlctl.api.views import Overview
 from hlctl.api.watch import Watch
+from hlctl.dns.config import NAME as DNS
+from hlctl.dns.technitium import DnsServerApi, DnsStats
 from hlctl.format import ago
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import PANEL, VpnService
@@ -13,8 +15,12 @@ DAYS = 14
 EVENTS = 12
 
 
-def build(service: VpnService, outbox: Outbox, watch: Watch) -> Overview:
+def build(
+    service: VpnService, outbox: Outbox, watch: Watch, dns: DnsServerApi | None = None
+) -> Overview:
     notes = _notes(service.people(), outbox)
+    if dns is not None and (stats := dns.stats()) is not None:
+        notes[DNS] = _dns_note(stats)
     return Overview(
         server=watch.status(),
         services=[s.model_copy(update={"note": notes.get(s.id, "")}) for s in watch.services],
@@ -47,6 +53,13 @@ def _notes(people: list[PersonView], outbox: Outbox) -> dict[str, str]:
         XHTTP.name: new,
         PANEL: f"{old} with an old key",
     }
+
+
+def _dns_note(stats: DnsStats) -> str:
+    if not stats.queries:
+        return "No questions in the last hour"
+    share = round(100 * stats.blocked / stats.queries)
+    return f"{_count(stats.queries, 'question', 'questions')} in an hour, {share}% blocked"
 
 
 def _count(number: int, one: str, many: str) -> str:

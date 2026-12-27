@@ -1,0 +1,41 @@
+# DNS with ad blocking for the home network. Its page and its API listen on 127.0.0.1:5380.
+name: hl-dns
+services:
+  hl-dns:
+    image: docker.io/technitium/dns-server:15.6.2
+    container_name: hl-dns
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    # hlctl adds port 53 on the node's LAN address and on loopback.
+    ports: ["127.0.0.1:5380:5380/tcp"]
+    # hlctl adds the domain, the lists and the forwarders.
+    environment:
+      DNS_SERVER_ADMIN_PASSWORD_FILE: /run/hl/admin-password
+      DNS_SERVER_RECURSION: AllowOnlyForPrivateNetworks
+      DNS_SERVER_IPV6_MODE: Disabled        # for its own connections; it still answers AAAA
+      DNS_SERVER_ENABLE_BLOCKING: "true"
+      DNS_SERVER_FORWARDER_PROTOCOL: Https
+      # Who asked for what stays in memory for an hour and is never written down.
+      DNS_SERVER_STATS_ENABLE_IN_MEMORY_STATS: "true"
+      DNS_SERVER_LOG_FOLDER_PATH: /tmp/logs
+      DOTNET_GCConserveMemory: "5"
+    volumes:
+      - /var/lib/hl/run/hl-dns:/run/hl:ro
+      # The downloaded lists, so blocking also works after a start without internet.
+      - /var/lib/hl/dns/blocklists:/etc/dns/blocklists
+    tmpfs:
+      # In memory on purpose: without a config file the server takes its settings from here.
+      - /etc/dns:uid=10001,gid=10001,mode=700,size=32m
+      - /tmp
+    healthcheck:
+      # A name of its own, so a broken internet connection doesn't look like a broken server.
+      test: ["CMD", "dig", "+time=3", "+tries=1", "@127.0.0.1", "localhost"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

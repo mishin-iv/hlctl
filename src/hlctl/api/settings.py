@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from hlctl.dns import config as dns
 from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, HappRouting, VpnServer
@@ -73,6 +74,11 @@ class ConfigPerson(Frozen):
     telegram_id: int
 
 
+class DnsSettings(Frozen):
+    url: str
+    password: str
+
+
 class ApiSettings(Frozen):
     tokens: list[TokenSettings]
     threexui: ThreexuiSettings
@@ -84,6 +90,7 @@ class ApiSettings(Frozen):
     people: list[ConfigPerson]
     admins: list[int] = []
     schedules: list[ScheduleSettings] = []
+    dns: DnsSettings | None = None
     poll_seconds: int = 300
 
 
@@ -167,6 +174,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             )
             for item in inventory.schedules
         ],
+        dns=DnsSettings(url=dns.API_URL, password=dns.password(store)) if inventory.dns else None,
     )
 
 

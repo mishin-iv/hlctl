@@ -1,0 +1,10 @@
+apiVersion: hl/v1
+kind: Dns
+node: pi0
+forwarders:
+  - {url: "https://dns.quad9.net/dns-query", ip: 9.9.9.9}
+  - {url: "https://cloudflare-dns.com/dns-query", ip: 1.1.1.1}
+block_lists:
+  - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt
+allow: [example.com]
+block: [ads.example.net]

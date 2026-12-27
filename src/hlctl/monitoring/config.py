@@ -16,7 +16,7 @@ PASSWORD_SECRET = "kv/platform/grafana/admin-password"  # noqa: S105 (a path, no
 VICTORIA, NODE, API = "127.0.0.1:8428", "127.0.0.1:9100", "127.0.0.1:8091"
 
 
-def files(store: SecretStore) -> dict[str, str]:
+def files(store: SecretStore, *, dns: bool) -> dict[str, str]:
     """By path below the folder that the containers see as /run/hl."""
     password = store.ensure(PASSWORD_SECRET, GenerateSpec(kind="token", length=32))
     found = {
@@ -26,7 +26,7 @@ def files(store: SecretStore) -> dict[str, str]:
         "grafana/provisioning/datasources/victoria.yaml": _yaml(_source()),
         "grafana/provisioning/dashboards/hlctl.yaml": _yaml(_provider()),
     }
-    for board in all_dashboards():
+    for board in all_dashboards(dns=dns):
         text = json.dumps(board, indent=1, ensure_ascii=False) + "\n"
         found[f"grafana/dashboards/{board['uid']}.json"] = text
     return found

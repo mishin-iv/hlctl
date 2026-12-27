@@ -9,6 +9,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from hlctl.errors import ConfigError
 from hlctl.inventory.models import (
+    Dns,
     Health,
     Lock,
     Monitoring,
@@ -31,6 +32,7 @@ AnyDocument = Annotated[
     | Health
     | Web
     | Monitoring
+    | Dns
     | Node
     | Person
     | VpnServer
@@ -42,7 +44,7 @@ AnyDocument = Annotated[
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
 
-OPTIONAL = ("hl.lock", "health.yaml", "web.yaml", "monitoring.yaml")
+OPTIONAL = ("hl.lock", "health.yaml", "web.yaml", "monitoring.yaml", "dns.yaml")
 FOLDERS = ("nodes", "people", "vpn", "telegram", "telegram/texts")
 
 
@@ -60,6 +62,7 @@ class Inventory:
     health: Health = field(default_factory=lambda: Health(apiVersion="hl/v1", kind="Health"))
     web: Web | None = None
     monitoring: Monitoring | None = None
+    dns: Dns | None = None
 
     @property
     def observed(self) -> bool:
@@ -69,6 +72,9 @@ class Inventory:
     @property
     def admins(self) -> list[int]:
         return [p.telegram_id for p in self.people if "admins" in p.groups]
+
+    def node(self, name: str) -> Node:
+        return next(n for n in self.nodes if n.name == name)
 
     def person(self, name: str) -> Person:
         return next(p for p in self.people if p.name == name)
@@ -124,9 +130,9 @@ def load(root: Path) -> Inventory:
     for schedule in schedules:
         if schedule.to not in {p.name for p in people}:
             problems.append(f"schedule {schedule.name!r}: {schedule.to!r} is not in people/")
-    for server in servers:
-        if server.node not in {n.name for n in nodes}:
-            problems.append(f"VpnServer: node {server.node!r} is not in nodes/")
+    for document in (*servers, *of(Dns)):
+        if document.node not in {n.name for n in nodes}:
+            problems.append(f"{document.kind}: node {document.node!r} is not in nodes/")
     if not any("admins" in p.groups for p in people):
         problems.append("people/: at least one person must be in group 'admins'")
     bots, texts = of(TelegramBots), {t.language: t.texts for t in of(TextsFile)}
@@ -148,6 +154,7 @@ def load(root: Path) -> Inventory:
         *of(Health)[:1],
         web=next(iter(of(Web)), None),
         monitoring=next(iter(of(Monitoring)), None),
+        dns=next(iter(of(Dns)), None),
     )
 
 

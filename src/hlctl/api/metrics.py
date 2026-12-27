@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from hlctl import __version__
 from hlctl.api.db import PersonStatus
 from hlctl.api.watch import Watch
+from hlctl.dns.technitium import DnsServerApi
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
 from hlctl.vpn.views import PersonView
@@ -13,7 +14,9 @@ CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 type Sample = tuple[Mapping[str, str], float | None]
 
 
-def build(service: VpnService, outbox: Outbox, watch: Watch) -> str:
+def build(
+    service: VpnService, outbox: Outbox, watch: Watch, dns: DnsServerApi | None = None
+) -> str:
     lines: list[str] = []
 
     def add(name: str, kind: str, about: str, samples: Iterable[Sample]) -> None:
@@ -62,6 +65,16 @@ def build(service: VpnService, outbox: Outbox, watch: Watch) -> str:
         add(name, "counter", about, both)
     telegram = outbox.status()
     add("hl_telegram_waiting", "gauge", "Messages not sent yet.", [({}, telegram.waiting)])
+    if dns is not None and (stats := dns.stats()) is not None:
+        for name, about in (
+            ("queries", "DNS questions in the last hour."),
+            ("blocked", "Of them, blocked."),
+            ("cached", "Of them, answered from memory."),
+            ("failed", "Of them, without an answer."),
+            ("devices", "Addresses that asked in the last hour."),
+            ("listed", "Domains on the block lists."),
+        ):
+            add(f"hl_dns_{name}", "gauge", about, [({}, getattr(stats, name))])
     return "\n".join(lines) + "\n"
 
 

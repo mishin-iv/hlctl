@@ -20,6 +20,9 @@ API_VERSION = "hl/v1"
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=63)]
 TextKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=63)]
+Domain = Annotated[
+    str, StringConstraints(pattern=r"^([a-z0-9_]([a-z0-9_-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z0-9]$")
+]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 SECRET_PATH = re.compile(r"^kv(/[a-z0-9][a-z0-9-]*)+$")
@@ -101,6 +104,34 @@ class Monitoring(Document):
 
     kind: Literal["Monitoring"]
     retention_days: int = Field(default=90, ge=1, le=1000)
+
+
+class Forwarder(Strict):
+    """A public resolver, asked over HTTPS."""
+
+    url: str = Field(pattern=r"^https://[^\s,()]+$")
+    # Its address, so that finding it needs no DNS.
+    ip: str
+
+    @field_validator("ip")
+    @classmethod
+    def _ip(cls, value: str) -> str:
+        return str(ip_address(value))
+
+
+class Dns(Document):
+    """`dns.yaml`: turns on the DNS server with ad blocking for the home network."""
+
+    kind: Literal["Dns"]
+    # It answers on the LAN address of this node.
+    node: Name
+    # All are asked at the same time and the fastest answer wins.
+    forwarders: list[Forwarder] = Field(min_length=1)
+    # Lists of domains, downloaded once a day.
+    block_lists: list[Annotated[str, StringConstraints(pattern=r"^https://[^\s,]+$")]] = []
+    # These win over every list. A domain includes everything below it.
+    allow: list[Domain] = []
+    block: list[Domain] = []
 
 
 class Lan(Strict):

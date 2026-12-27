@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -28,19 +29,31 @@ def _not_found() -> Response:
     return Response(status_code=404)
 
 
-def routing_link(engine: Engine, settings: ApiSettings) -> str:
-    """Happ reloads the profile when LastUpdated grows, so it moves only on a real change."""
-    sub = settings.subscription
-    geo_base = f"{sub.base_url}/{sub.prefix}/geo"
-    profile = json.dumps(happ_profile(sub.routing, geo_base, 0), sort_keys=True)
-    digest = hashlib.sha256(profile.encode()).hexdigest()
-    with Session(engine) as db, db.begin():
-        saved = db.get(Meta, "routing-profile")
-        old_digest, _, stamp = saved.value.partition(" ") if saved else ("", "", "")
-        if old_digest != digest:
-            stamp = str(int(now().timestamp()))
-            db.merge(Meta(key="routing-profile", value=f"{digest} {stamp}"))
-    return happ_routing_link(happ_profile(sub.routing, geo_base, int(stamp)))
+class RoutingLinks:
+    """The Happ profiles as links. Happ reloads a profile when LastUpdated grows, so it moves
+    only when a profile changes or the person switches to the other one."""
+
+    def __init__(self, engine: Engine, settings: ApiSettings) -> None:
+        sub = settings.subscription
+        self._geo_base = f"{sub.base_url}/{sub.prefix}/geo"
+        self._normal, self._ad_blocking = sub.routing, sub.ad_blocking_routing
+        profiles = [
+            happ_profile(r, self._geo_base, 0) for r in (self._normal, self._ad_blocking) if r
+        ]
+        text = json.dumps(profiles if len(profiles) > 1 else profiles[0], sort_keys=True)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        with Session(engine) as db, db.begin():
+            saved = db.get(Meta, "routing-profile")
+            old_digest, _, stamp = saved.value.partition(" ") if saved else ("", "", "")
+            if old_digest != digest:
+                stamp = str(int(now().timestamp()))
+                db.merge(Meta(key="routing-profile", value=f"{digest} {stamp}"))
+        self._stamp = int(stamp)
+
+    def link(self, ad_block: bool = False, changed_at: datetime | None = None) -> str:
+        routing = self._ad_blocking if ad_block and self._ad_blocking else self._normal
+        stamp = max(self._stamp, int(changed_at.timestamp()) if changed_at else 0)
+        return happ_routing_link(happ_profile(routing, self._geo_base, stamp))
 
 
 def create_public_app(
@@ -48,7 +61,7 @@ def create_public_app(
 ) -> FastAPI:
     app = FastAPI(openapi_url=None)
     sub = settings.subscription
-    routing = routing_link(engine, settings)
+    routing = RoutingLinks(engine, settings)
 
     @app.exception_handler(404)
     @app.exception_handler(405)
@@ -84,7 +97,7 @@ def create_public_app(
             announce=sub.announce if feed.uuid else sub.disabled_announce,
             up=feed.month.up,
             down=feed.month.down,
-            routing_link=routing,
+            routing_link=routing.link(feed.ad_block, feed.ad_block_changed_at),
         )
         return Response(content=rendered.body, headers=rendered.headers)
 

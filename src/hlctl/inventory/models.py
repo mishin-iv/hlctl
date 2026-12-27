@@ -205,6 +205,25 @@ class XhttpConfig(Strict):
     shared_uuid: SecretRef | None = None
 
 
+class AdBlocking(Strict):
+    """Lets people choose the DNS server of `dns.yaml`, one by one. Needs that file.
+
+    Their app gets `address` as its DNS server. The servers of hlctl catch questions to that
+    address and pass them to hl-dns. Take a public server that blocks ads too: it answers when
+    somebody connects through another server."""
+
+    address: str
+
+    @field_validator("address")
+    @classmethod
+    def _public(cls, value: str) -> str:
+        address = ip_address(value)
+        # Apps send private addresses past the VPN.
+        if not address.is_global or address.version != 4:
+            raise ValueError("must be a public IPv4 address")
+        return str(address)
+
+
 class ExtraServer(Strict):
     """One more entry in every subscription, to try another way to connect."""
 
@@ -222,6 +241,7 @@ class VpnServer(Document):
     extra_servers: list[ExtraServer] = []
     tcp: TcpConfig | None = None
     xhttp: XhttpConfig | None = None
+    ad_blocking: AdBlocking | None = None
     # What the servers of hlctl refuse to open. Private addresses are always blocked.
     block_sites: list[str] = []
     block_ip: list[str] = []

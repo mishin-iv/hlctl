@@ -103,6 +103,8 @@ _SENTENCES = {
     "enable": "{} was switched on",
     "disable": "{} was switched off",
     "reset": "{} got a new link",
+    "ads-off": "Ads are blocked for {}",
+    "ads-on": "Ads are no longer blocked for {}",
     "import-legacy": "The old keys were imported",
     "approved": "Change {} was approved",
     "applied": "Change {} was applied",

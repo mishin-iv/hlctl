@@ -58,3 +58,11 @@ def test_validate_render_and_errors(config, store, tmp_path, capsys, monkeypatch
         main.main()
     assert stop.value.code == 1
     assert "site.yaml: not found" in capsys.readouterr().err
+
+
+def test_block_ads(run, service):
+    service.add_person("Ann", 1, "ann", "cli")
+    assert "not set up" in str(run("block-ads", "@ann").exception)
+    service._ad_blocking = True
+    assert run("block-ads", "@ann").output.strip() == "@ann: ads blocked"
+    assert run("block-ads", "@ann", "--off").output.strip() == "@ann: ads not blocked"

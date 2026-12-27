@@ -493,6 +493,17 @@ def vpn_reset(ctx: typer.Context, who: Who) -> None:
     _show_access(api.call("POST", f"/v1/vpn/people/{person['id']}/reset"))
 
 
+@vpn_app.command("block-ads")
+def vpn_block_ads(
+    ctx: typer.Context, who: Who, on: Annotated[bool, typer.Option("--on/--off")] = True
+) -> None:
+    """Block ads for a person with our DNS server. The app follows at its next update."""
+    api = ctx.obj()
+    person = _find(api, who)
+    view = api.call("PUT", f"/v1/vpn/people/{person['id']}/ad-block", json={"on": on})
+    typer.echo(f"{_name(view)}: ads {'blocked' if view['ad_block'] else 'not blocked'}")
+
+
 @vpn_app.command("migration")
 def vpn_migration(ctx: typer.Context) -> None:
     """Show who still uses an old key (last 7 days)."""

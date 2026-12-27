@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import RootModel
 
+from hlctl.dns.config import LOCAL as LOCAL_DNS
 from hlctl.errors import ConfigError
 from hlctl.inventory.models import VpnServer
 from hlctl.secrets.store import SecretStore
@@ -82,6 +83,16 @@ def _config(
         {"ip": ["geoip:private", *vpn.block_ip], "outboundTag": "blocked"},
         {"protocol": ["bittorrent"], "outboundTag": "blocked"},
     ]
+    outbounds: list[dict[str, Any]] = [
+        {"tag": "direct", "protocol": "freedom"},
+        {"tag": "blocked", "protocol": "blackhole"},
+    ]
+    if vpn.ad_blocking is not None:
+        # The only way to something on this machine: one address and port, always ending at
+        # the DNS server. It has to come before the rule that blocks private addresses.
+        dns = {"ip": [vpn.ad_blocking.address], "port": 53, "outboundTag": "dns"}
+        rules.insert(0, dns)
+        outbounds.append(_dns_outbound())
     if vpn.block_sites:
         rules.append({"domain": vpn.block_sites, "outboundTag": "blocked"})
     return XrayConfig(
@@ -107,10 +118,20 @@ def _config(
                     "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
                 }
             ],
-            "outbounds": [
-                {"tag": "direct", "protocol": "freedom"},
-                {"tag": "blocked", "protocol": "blackhole"},
-            ],
+            "outbounds": outbounds,
             "routing": {"domainStrategy": "IPIfNonMatch", "rules": rules},
         }
     )
+
+
+def _dns_outbound() -> dict[str, Any]:
+    host, port = LOCAL_DNS
+    return {
+        "tag": "dns",
+        "protocol": "freedom",
+        "settings": {
+            "redirect": f"{host}:{port}",
+            # Xray refuses private addresses here by itself, so this one is allowed by name.
+            "finalRules": [{"action": "allow", "ip": [host], "port": port}, {"action": "block"}],
+        },
+    }

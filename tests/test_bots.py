@@ -212,6 +212,23 @@ async def test_admin_finds_and_switches_people(admin, service):
     assert said(admin, ADMIN)[-1].startswith("On a new link: 0")
 
 
+async def test_admin_blocks_ads(admin, service):
+    boss = admin.user(ADMIN).in_(ADMIN)
+    ann = service.add_person("Ann", 1, "ann", "cli")
+    await boss.send("/user @ann")
+    assert buttons(admin, ADMIN) == ["Disable"]  # not set up on this server
+    service._ad_blocking = True
+    await boss.send("/user @ann")
+    assert buttons(admin, ADMIN) == ["Disable", "Block ads"]
+    await boss.click(PersonAction(do="ads_off", id=ann.id).pack())
+    assert service.person(ann.id).ad_block is True
+    text, keyboard = await admin.hl._act(PersonAction(do="show", id=ann.id))
+    assert "Ads: blocked" in text
+    assert keyboard.inline_keyboard[0][1].text == "Allow ads"
+    await boss.click(PersonAction(do="ads_on", id=ann.id).pack())
+    assert service.person(ann.id).ad_block is False
+
+
 async def test_broadcast(admin, public, service, connect):
     service.add_person("Zoe", ZOE, "zoe", "cli")
     boss = admin.user(ADMIN).in_(ADMIN)

@@ -11,6 +11,8 @@ from hlctl.secrets.store import SecretStore
 
 NAME = "hl-dns"
 PASSWORD_SECRET = "kv/platform/dns/admin-password"  # noqa: S105 (a path, not a secret)
+# Where programs on the server itself ask.
+LOCAL = ("127.0.0.1", 53)
 API_URL = "http://127.0.0.1:5380"
 RUN = "/run/hl"
 LISTS = "/var/lib/hl/dns/blocklists"

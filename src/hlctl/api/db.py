@@ -11,6 +11,7 @@ from alembic.config import Config
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Dialect,
@@ -23,6 +24,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -87,6 +89,8 @@ class Person(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
     # Set when Telegram says the person blocked the public bot.
     bot_blocked_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    ad_block: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    ad_block_changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
     clients: Mapped[list["Client"]] = relationship(back_populates="person")
     subscription: Mapped["Subscription | None"] = relationship(back_populates="person")

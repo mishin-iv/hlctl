@@ -133,6 +133,8 @@ def load(root: Path) -> Inventory:
     for document in (*servers, *of(Dns)):
         if document.node not in {n.name for n in nodes}:
             problems.append(f"{document.kind}: node {document.node!r} is not in nodes/")
+    if any(server.ad_blocking for server in servers) and not of(Dns):
+        problems.append("VpnServer: ad_blocking needs dns.yaml")
     if not any("admins" in p.groups for p in people):
         problems.append("people/: at least one person must be in group 'admins'")
     bots, texts = of(TelegramBots), {t.language: t.texts for t in of(TextsFile)}

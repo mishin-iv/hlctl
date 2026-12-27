@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from hlctl.dns import config as dns
 from hlctl.errors import ConfigError
 from hlctl.inventory.loader import Inventory
-from hlctl.inventory.models import GenerateSpec, HappRouting, VpnServer
+from hlctl.inventory.models import DnsServer, GenerateSpec, HappRouting, VpnServer
 from hlctl.secrets.store import SecretStore
 from hlctl.telegram.outbox import ScheduleSettings
 from hlctl.vpn.subscription import ExtraLink, LinkSettings
@@ -67,6 +67,8 @@ class SubscriptionSettings(Frozen):
     announce: str
     disabled_announce: str
     routing: HappRouting
+    # The same with the DNS server that blocks ads. None: nobody can choose it.
+    ad_blocking_routing: HappRouting | None = None
 
 
 class ConfigPerson(Frozen):
@@ -123,6 +125,14 @@ def _link(vpn: VpnServer, store: SecretStore) -> LinkSettings:
     )
 
 
+def _ad_blocking_routing(vpn: VpnServer, routing: HappRouting) -> HappRouting | None:
+    if vpn.ad_blocking is None:
+        return None
+    # Plain DNS, because the server has to recognise it. It travels inside the VPN.
+    dns = DnsServer(type="dou", ip=vpn.ad_blocking.address)
+    return routing.model_copy(update={"remote_dns": dns})
+
+
 def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
     vpn, sub = inventory.vpn, inventory.subscription
     login = store.get_model(vpn.threexui.login.ref, PanelLogin)
@@ -157,6 +167,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             announce=sub.announce,
             disabled_announce=sub.disabled_announce,
             routing=sub.happ_routing,
+            ad_blocking_routing=_ad_blocking_routing(vpn, sub.happ_routing),
         ),
         people=[
             ConfigPerson(name=p.name, telegram_id=p.telegram_id)

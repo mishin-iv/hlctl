@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.7.0; dir=/var/lib/hl/hlctl
+v=0.8.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -189,6 +189,15 @@ Then set the node's address as the DNS server in the router's DHCP settings. Don
 
 The file is the only place for settings. The server keeps its own config in memory, so what somebody changes on its page is gone after a restart. Its page is on 127.0.0.1:5380 (user `admin`, `hlctl secret get kv/platform/dns/admin-password`). Statistics stay in memory for an hour and queries are not logged; Grafana gets the totals only.
 
+People on the VPN can use it too, each by choice. Add this to `vpn/xray.yaml`:
+
+```yaml
+ad_blocking:
+  address: 94.140.14.14    # a public DNS server that blocks ads, here AdGuard's
+```
+
+Then switch it on for someone in the admin bot or with `hlctl vpn block-ads @name` (`--off` to stop). Their Happ profile gets that address as its DNS server, at the next update of the subscription. The servers of hlctl catch questions to it and pass them to hl-dns, so they stay at home; over any other server the real one answers and blocks ads as well. Nothing changes for anyone else, and VPN users still can't reach private addresses. It works where the app handles DNS for the whole device: on phones, and on computers in TUN mode.
+
 ### Extra servers
 
 `extra_servers` in `vpn/xray.yaml` adds entries to every subscription, for example with another TLS fingerprint. An entry with `transport: xhttp` gets through some mobile networks that break the normal handshake. It needs the `xhttp` section and a second container:
@@ -255,6 +264,10 @@ Nothing to do. Add `monitoring.yaml` when you want metrics. It needs about 500 M
 ### From v0.6 to v0.7
 
 Nothing to do. Add `dns.yaml` when you want DNS with ad blocking. It needs about 200 MB of memory, and port 53 has to be free.
+
+### From v0.7 to v0.8
+
+The database gets two new columns. Going back to v0.7 means restoring the copy from before the upgrade.
 
 ## Everyday commands
 

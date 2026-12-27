@@ -82,6 +82,9 @@ class HlApi:
     async def disable(self, person_id: int) -> None:
         await self._call("POST", f"/v1/vpn/people/{person_id}/disable")
 
+    async def set_ad_block(self, person_id: int, on: bool) -> None:
+        await self._call("PUT", f"/v1/vpn/people/{person_id}/ad-block", json={"on": on})
+
     async def migration(self) -> MigrationView:
         return MigrationView.model_validate_json(await self._call("GET", "/v1/vpn/migration"))
 

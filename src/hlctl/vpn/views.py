@@ -25,6 +25,8 @@ class PersonView(BaseModel):
     last_fetch_at: datetime | None
     last_client_app: str | None
     devices: int
+    # None: this server doesn't offer it.
+    ad_block: bool | None = None
 
 
 class AccessView(BaseModel):

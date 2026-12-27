@@ -89,7 +89,14 @@ def serve(
     if settings.xhttp:
         servers[XHTTP.name] = XrayServer(XHTTP.api_target, XHTTP.tag)
     base = f"{sub.base_url}/{sub.prefix}"
-    service = VpnService(engine, backend, base, settings.admins, servers)
+    service = VpnService(
+        engine,
+        backend,
+        base,
+        settings.admins,
+        servers,
+        ad_blocking=sub.ad_blocking_routing is not None,
+    )
     outbox = Outbox(engine, settings.admins, settings.schedules)
     watch = Watch(engine, settings.admins)
     dns = DnsServerApi(settings.dns.url, settings.dns.password) if settings.dns else None

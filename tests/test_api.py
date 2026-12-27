@@ -105,14 +105,14 @@ def test_last_updated_moves_only_with_the_profile(settings, engine, monkeypatch)
     from hlctl.api import public
 
     monkeypatch.setattr(public, "now", lambda: datetime(2026, 1, 1, tzinfo=UTC))
-    first = public.routing_link(engine, settings)
+    first = public.RoutingLinks(engine, settings).link()
     monkeypatch.setattr(public, "now", lambda: datetime(2026, 2, 1, tzinfo=UTC))
-    assert public.routing_link(engine, settings) == first
+    assert public.RoutingLinks(engine, settings).link() == first
     routing = settings.subscription.routing.model_copy(update={"direct_ip": ["geoip:nl"]})
     changed = settings.model_copy(
         update={"subscription": settings.subscription.model_copy(update={"routing": routing})}
     )
-    assert public.routing_link(engine, changed) != first
+    assert public.RoutingLinks(engine, changed).link() != first
 
 
 def test_scopes(private_api, store):

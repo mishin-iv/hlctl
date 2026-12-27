@@ -77,6 +77,10 @@ class SelfReset(BaseModel):
     telegram_id: int = Field(gt=0)
 
 
+class AdBlock(BaseModel):
+    on: bool
+
+
 class NewPerson(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     telegram_id: int | None = Field(default=None, gt=0)
@@ -161,6 +165,10 @@ def create_private_app(
     @app.post("/v1/vpn/people/{person_id}/reset")
     def reset(person_id: int, actor: str = Depends(admin_caller)) -> AccessView:
         return service.reset(person_id, actor)
+
+    @app.put("/v1/vpn/people/{person_id}/ad-block")
+    def ad_block(person_id: int, body: AdBlock, actor: str = Depends(admin_caller)) -> PersonView:
+        return service.set_ad_block(person_id, body.on, actor)
 
     @app.get("/v1/vpn/migration", dependencies=admin)
     def migration() -> MigrationView:

@@ -47,7 +47,7 @@ MAX_LISTED = 20
 
 class PersonAction(CallbackData, prefix="p"):
     # "ask" shows the confirmation, "show" goes back to the card.
-    do: Literal["show", "approve", "decline", "ask", "disable", "enable"]
+    do: Literal["show", "approve", "decline", "ask", "disable", "enable", "ads_off", "ads_on"]
     id: int
 
 
@@ -96,6 +96,8 @@ def person_card(person: PersonView) -> str:
         if person.last_client_app:
             lines.append(f"App: {escape(person.last_client_app[:60])}")
         lines.append(f"Devices: {person.devices}")
+        if person.ad_block:
+            lines.append("Ads: blocked")
     if person.telegram_id is None:
         lines.append("Has not written to the bot yet")
     return "\n".join(lines)
@@ -115,6 +117,9 @@ def person_buttons(person: PersonView) -> InlineKeyboardMarkup:
         row = [_button("Enable", PersonAction(do="enable", id=person.id))]
     else:
         row = [_button("Disable", PersonAction(do="ask", id=person.id))]
+        if person.has_subscription and person.ad_block is not None:
+            title, do = ("Allow ads", "ads_on") if person.ad_block else ("Block ads", "ads_off")
+            row.append(_button(title, PersonAction(do=do, id=person.id)))
     return InlineKeyboardMarkup(inline_keyboard=[row])
 
 
@@ -284,10 +289,14 @@ class AdminBot:
             "decline": "pending",
             "disable": "active",
             "enable": "disabled",
+            "ads_off": "active",
+            "ads_on": "active",
         }
         if fits.get(action.do) == person.status:
             if action.do in {"approve", "enable"}:
                 await self._api.activate(person.id)
+            elif action.do in {"ads_off", "ads_on"}:
+                await self._api.set_ad_block(person.id, action.do == "ads_off")
             else:
                 await self._api.disable(person.id)
             person = await self._api.person(person.id)

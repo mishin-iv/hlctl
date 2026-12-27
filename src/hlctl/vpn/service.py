@@ -6,7 +6,7 @@ import string
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from threading import RLock
 from uuid import uuid4
 
@@ -56,6 +56,8 @@ class Feed:
 
     uuid: str | None
     month: Usage
+    ad_block: bool = False
+    ad_block_changed_at: datetime | None = None
 
 
 def _clean_username(value: str | None) -> str | None:
@@ -85,11 +87,13 @@ class VpnService:
         subscription_base: str,
         admins: Sequence[int] = (),
         servers: Mapping[str, xray_api.SyncedServer] | None = None,
+        ad_blocking: bool = False,
     ) -> None:
         self._engine = engine
         self._admins = admins
         self._backend = backend
         self._servers = servers or {}
+        self._ad_blocking = ad_blocking
         self._down: set[str] = set()
         # Since the start of this process, for the metrics.
         self._moved: dict[str, tuple[int, int]] = {}
@@ -265,6 +269,18 @@ class VpnService:
     def reset(self, person_id: int, actor: str) -> AccessView:
         with self._change() as db:
             return self._reset(db, self._get(db, person_id), actor)
+
+    def set_ad_block(self, person_id: int, on: bool, actor: str) -> PersonView:
+        """Their app follows at its next update of the subscription."""
+        if not self._ad_blocking:
+            raise ConflictError("ad blocking is not set up: vpn/xray.yaml has no ad_blocking")
+        with self._change() as db:
+            person = self._get(db, person_id)
+            if person.ad_block != on:
+                person.ad_block = on
+                person.ad_block_changed_at = now()
+                self._log(db, actor, "ads-off" if on else "ads-on", person)
+            return self._view(db, person)
 
     def sync_config_people(self, people: list[tuple[int, str]]) -> None:
         """People listed in the config repo have access without asking."""
@@ -476,6 +492,8 @@ class VpnService:
             return Feed(
                 uuid=current.uuid if active and current else None,
                 month=self._month(db, person),
+                ad_block=person.ad_block,
+                ad_block_changed_at=person.ad_block_changed_at,
             )
 
     # Helpers; callers hold the lock when they change something
@@ -631,6 +649,7 @@ class VpnService:
             last_fetch_at=sub.last_fetch_at if sub else None,
             last_client_app=sub.last_client_app if sub else None,
             devices=devices or 0,
+            ad_block=person.ad_block if self._ad_blocking else None,
         )
 
     @staticmethod

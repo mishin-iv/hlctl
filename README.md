@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.6.0; dir=/var/lib/hl/hlctl
+v=0.7.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -156,7 +156,7 @@ ssh -L 8095:127.0.0.1:8095 server    # then http://localhost:8095
 
 ### Metrics and dashboards
 
-A `monitoring.yaml` starts VictoriaMetrics, node_exporter and Grafana with three dashboards: the server, its services and the VPN (traffic by person and by server).
+A `monitoring.yaml` starts VictoriaMetrics, node_exporter and Grafana with three dashboards: the server, its services and the VPN (traffic by person and by server). With `dns.yaml` there is one for DNS too.
 
 ```yaml
 apiVersion: hl/v1
@@ -167,6 +167,27 @@ retention_days: 90
 hl-api publishes what it and the agent know at `/metrics`, with a token of its own. The dashboards are part of hlctl, so they change with its version; make your own in Grafana as its admin (`hlctl secret get kv/platform/grafana/admin-password`).
 
 Everything listens on 127.0.0.1. Who can reach Grafana may look at everything, including the names of people, so open it like the web interface: `ssh -L 8095:127.0.0.1:8095 -L 3000:127.0.0.1:3000 server`. With `grafana: http://localhost:3000` in `web.yaml`, the web interface links to the dashboards.
+
+### DNS with ad blocking
+
+A `dns.yaml` starts [Technitium DNS Server](https://github.com/TechnitiumSoftware/DnsServer) for the home network:
+
+```yaml
+apiVersion: hl/v1
+kind: Dns
+node: pi0                 # it answers on this node's LAN address, port 53
+forwarders:               # asked over HTTPS, the fastest answer wins
+  - {url: "https://dns.quad9.net/dns-query", ip: 9.9.9.9}
+  - {url: "https://cloudflare-dns.com/dns-query", ip: 1.1.1.1}
+block_lists:
+  - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt
+allow: []                 # domains that a list blocks by mistake
+block: []
+```
+
+Then set the node's address as the DNS server in the router's DHCP settings. Don't add a second one: devices would use both, and ads would come back at random.
+
+The file is the only place for settings. The server keeps its own config in memory, so what somebody changes on its page is gone after a restart. Its page is on 127.0.0.1:5380 (user `admin`, `hlctl secret get kv/platform/dns/admin-password`). Statistics stay in memory for an hour and queries are not logged; Grafana gets the totals only.
 
 ### Extra servers
 
@@ -230,6 +251,10 @@ Nothing to do. Add `web.yaml` when you want the web interface.
 ### From v0.5 to v0.6
 
 Nothing to do. Add `monitoring.yaml` when you want metrics. It needs about 500 MB of memory.
+
+### From v0.6 to v0.7
+
+Nothing to do. Add `dns.yaml` when you want DNS with ad blocking. It needs about 200 MB of memory, and port 53 has to be free.
 
 ## Everyday commands
 

@@ -27,6 +27,7 @@ from hlctl.api.db import PersonStatus
 from hlctl.api.settings import Scope, TokenSettings
 from hlctl.api.views import Overview
 from hlctl.api.watch import Watch
+from hlctl.dns.technitium import DnsServerApi
 from hlctl.errors import BackendError, ConflictError, HlctlError, NotFoundError
 from hlctl.telegram.outbox import Outbox
 from hlctl.telegram.views import (
@@ -83,7 +84,12 @@ class NewPerson(BaseModel):
 
 
 def create_private_app(
-    service: VpnService, outbox: Outbox, watch: Watch, tokens: list[TokenSettings], stop: Event
+    service: VpnService,
+    outbox: Outbox,
+    watch: Watch,
+    tokens: list[TokenSettings],
+    stop: Event,
+    dns: DnsServerApi | None = None,
 ) -> FastAPI:
     app = FastAPI(title="hl-api", version=__version__)
 
@@ -201,11 +207,12 @@ def create_private_app(
 
     @app.get("/metrics", dependencies=[Depends(RequireScope(tokens, "metrics"))])
     def metric() -> Response:
-        return Response(metrics.build(service, outbox, watch), media_type=metrics.CONTENT_TYPE)
+        text = metrics.build(service, outbox, watch, dns)
+        return Response(text, media_type=metrics.CONTENT_TYPE)
 
     @app.get("/v1/overview", dependencies=reader)
     def overview() -> Overview:
-        return overviews.build(service, outbox, watch)
+        return overviews.build(service, outbox, watch, dns)
 
     agent = [Depends(RequireScope(tokens, "agent"))]
     agent_admin_caller = RequireScope(tokens, "agent:admin")

@@ -336,5 +336,32 @@ def vpn() -> Json:
     )
 
 
-def all_dashboards() -> list[Json]:
-    return [server(), services(), vpn()]
+def _dns() -> Json:
+    stat: Any = {"kind": "stat", "size": (6, 4)}
+    share = "100 * hl_dns_blocked / (hl_dns_queries > 0)"
+    return dashboard(
+        "hl-dns",
+        "DNS",
+        [
+            panel("Questions in an hour", {"questions": "hl_dns_queries"}, decimals=0, **stat),
+            panel("Blocked", {"blocked": share}, "percent", decimals=0, **stat),
+            panel("Devices that ask", {"devices": "hl_dns_devices"}, decimals=0, **stat),
+            panel("Domains on the lists", {"domains": "hl_dns_listed"}, decimals=0, **stat),
+            panel(
+                "Questions",
+                {"all": "hl_dns_queries", "blocked": "hl_dns_blocked", "cached": "hl_dns_cached"},
+                about="Every point counts the hour before it.",
+                decimals=0,
+            ),
+            panel(
+                "Failed",
+                {"failed": "hl_dns_failed"},
+                about="Every point counts the hour before it. A few are normal.",
+                decimals=0,
+            ),
+        ],
+    )
+
+
+def all_dashboards(*, dns: bool = False) -> list[Json]:
+    return [server(), services(), vpn(), *([_dns()] if dns else [])]

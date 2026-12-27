@@ -12,6 +12,7 @@ from hlctl.api.private import create_private_app
 from hlctl.api.public import create_public_app
 from hlctl.api.settings import ApiSettings
 from hlctl.api.watch import Watch
+from hlctl.dns.technitium import DnsServerApi
 from hlctl.errors import HlctlError
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
@@ -91,6 +92,7 @@ def serve(
     service = VpnService(engine, backend, base, settings.admins, servers)
     outbox = Outbox(engine, settings.admins, settings.schedules)
     watch = Watch(engine, settings.admins)
+    dns = DnsServerApi(settings.dns.url, settings.dns.password) if settings.dns else None
     stop = Event()
     service.sync_config_people([(p.telegram_id, p.name) for p in settings.people])
 
@@ -107,7 +109,7 @@ def serve(
     )
     private = uvicorn.Server(
         uvicorn.Config(
-            create_private_app(service, outbox, watch, settings.tokens, stop),
+            create_private_app(service, outbox, watch, settings.tokens, stop, dns),
             host=LOOPBACK,
             port=private_port,
             access_log=False,
@@ -138,6 +140,8 @@ def serve(
         for thread in threads:
             thread.join(timeout=15)
         backend.close()
+        if dns is not None:
+            dns.close()
         for server in servers.values():
             server.close()
         engine.dispose()

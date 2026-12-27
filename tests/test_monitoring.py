@@ -3,8 +3,10 @@ import re
 from datetime import timedelta
 
 import yaml
+from test_dns import FakeDns
 
 from hlctl.agent.views import Report, ServiceView
+from hlctl.api import metrics
 from hlctl.api import watch as watch_module
 from hlctl.api.db import now
 from hlctl.api.settings import token_secret
@@ -90,20 +92,23 @@ def test_project(config):
         assert address in listening
 
 
-def test_dashboards_ask_only_for_metrics_that_exist(private_api, store, service, watch, panel):
+def test_dashboards_ask_only_for_metrics_that_exist(
+    private_api, store, service, outbox, watch, panel
+):
     service.add_person("Bo", 2, "bo_demo", "cli")
     panel.traffic[panel.clients[0]["email"]] = [1, 1]
     service.record_traffic()
     full = {"memory": 1, "cpu": 1.0, "restarts": 1, "since": now()}
     watch.report(report(ServiceView(id="x", name="X", up=True, state="Up", **full)))
-    known = set(re.findall(r"^# TYPE (\w+)", scrape(private_api, store).text, re.MULTILINE))
-    asked = set(re.findall(r"\bhl_\w+", json.dumps(all_dashboards())))
+    text = scrape(private_api, store).text + metrics.build(service, outbox, watch, FakeDns())
+    known = set(re.findall(r"^# TYPE (\w+)", text, re.MULTILINE))
+    asked = set(re.findall(r"\bhl_\w+", json.dumps(all_dashboards(dns=True))))
     assert asked
     assert asked <= known
 
 
 def test_panels_do_not_overlap():
-    for board in all_dashboards():
+    for board in all_dashboards(dns=True):
         cells = [
             (x, y)
             for panel in board["panels"]

@@ -1,6 +1,6 @@
 [project]
 name = "hlctl"
-version = "0.6.0"
+version = "0.7.0"
 description = "Homelab as code: config, VPN subscriptions and a small API for a home server"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

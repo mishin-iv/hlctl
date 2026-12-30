@@ -69,6 +69,7 @@ class SubscriptionSettings(Frozen):
     routing: HappRouting
     # The same with the DNS server that blocks ads. None: nobody can choose it.
     ad_blocking_routing: HappRouting | None = None
+    ad_blocking_default: bool = False
 
 
 class ConfigPerson(Frozen):
@@ -93,7 +94,7 @@ class ApiSettings(Frozen):
     admins: list[int] = []
     schedules: list[ScheduleSettings] = []
     dns: DnsSettings | None = None
-    poll_seconds: int = 300
+    poll_seconds: int = 60
 
 
 def _extra_links(vpn: VpnServer, store: SecretStore) -> list[ExtraLink]:
@@ -168,6 +169,7 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
             disabled_announce=sub.disabled_announce,
             routing=sub.happ_routing,
             ad_blocking_routing=_ad_blocking_routing(vpn, sub.happ_routing),
+            ad_blocking_default=vpn.ad_blocking is not None and vpn.ad_blocking.default,
         ),
         people=[
             ConfigPerson(name=p.name, telegram_id=p.telegram_id)

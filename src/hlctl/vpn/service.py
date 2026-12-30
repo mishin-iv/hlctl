@@ -50,6 +50,10 @@ PANEL = "3x-ui"  # the server behind the panel, under the name of its container
 log = logging.getLogger("hlctl.vpn")
 
 
+# A phone that lies idle still sends something every minute or two.
+ONLINE = timedelta(minutes=3)
+
+
 @dataclass(frozen=True)
 class Feed:
     """What the public endpoint needs to answer one fetch."""
@@ -88,12 +92,17 @@ class VpnService:
         admins: Sequence[int] = (),
         servers: Mapping[str, xray_api.SyncedServer] | None = None,
         ad_blocking: bool = False,
+        ad_blocking_default: bool = False,
     ) -> None:
         self._engine = engine
         self._admins = admins
         self._backend = backend
         self._servers = servers or {}
         self._ad_blocking = ad_blocking
+        self._ad_blocking_default = ad_blocking_default
+        # Last traffic by person. Xray can't say who is connected: it leaves out connections
+        # from 127.0.0.1, and here all of them come from there.
+        self._used: dict[int, datetime] = {}
         self._down: set[str] = set()
         # Since the start of this process, for the metrics.
         self._moved: dict[str, tuple[int, int]] = {}
@@ -276,7 +285,7 @@ class VpnService:
             raise ConflictError("ad blocking is not set up: vpn/xray.yaml has no ad_blocking")
         with self._change() as db:
             person = self._get(db, person_id)
-            if person.ad_block != on:
+            if self._blocks_ads(person) != on:
                 person.ad_block = on
                 person.ad_block_changed_at = now()
                 self._log(db, actor, "ads-off" if on else "ads-on", person)
@@ -382,6 +391,12 @@ class VpnService:
             )
             return {_unique_label(p): (int(up), int(down)) for p, up, down in rows}
 
+    def person_online(self) -> dict[str, bool]:
+        """Everybody who can use the VPN, and whether they do right now."""
+        with Session(self._engine) as db:
+            people = db.scalars(select(Person).where(Person.status == PersonStatus.ACTIVE))
+            return {_unique_label(p): self._online(p) for p in people}
+
     def server_bytes(self) -> dict[str, tuple[int, int]]:
         """What each VPN server has moved since this process started."""
         with self._lock:
@@ -444,6 +459,16 @@ class VpnService:
         clients = db.scalars(select(Client).where(Client.email.in_(used)))
         return sum(self._count(db, client, *used[client.email], today) for client in clients)
 
+    def _online(self, person: Person) -> bool:
+        used = self._used.get(person.id)
+        return used is not None and now() - used < ONLINE
+
+    def _blocks_ads(self, person: Person) -> bool:
+        """A choice wins over the default, whatever the default becomes later."""
+        if person.ad_block_changed_at is None:
+            return self._ad_blocking_default
+        return person.ad_block
+
     def _add_usage(self, db: Session, client: Client, remote: BackendClient, today: date) -> int:
         # A counter that went down was reset on the server: count from zero.
         up = remote.up - client.seen_up if remote.up >= client.seen_up else remote.up
@@ -452,10 +477,11 @@ class VpnService:
         self._move(PANEL, up, down)
         return self._count(db, client, up, down, today)
 
-    @staticmethod
-    def _count(db: Session, client: Client, up: int, down: int, today: date) -> int:
+    def _count(self, db: Session, client: Client, up: int, down: int, today: date) -> int:
         if up == 0 and down == 0:
             return 0
+        if client.person_id is not None:
+            self._used[client.person_id] = now()
         row = insert(Traffic).values(client_id=client.id, day=today, up_bytes=up, down_bytes=down)
         db.execute(
             row.on_conflict_do_update(
@@ -492,7 +518,7 @@ class VpnService:
             return Feed(
                 uuid=current.uuid if active and current else None,
                 month=self._month(db, person),
-                ad_block=person.ad_block,
+                ad_block=self._blocks_ads(person),
                 ad_block_changed_at=person.ad_block_changed_at,
             )
 
@@ -649,7 +675,8 @@ class VpnService:
             last_fetch_at=sub.last_fetch_at if sub else None,
             last_client_app=sub.last_client_app if sub else None,
             devices=devices or 0,
-            ad_block=person.ad_block if self._ad_blocking else None,
+            ad_block=self._blocks_ads(person) if self._ad_blocking else None,
+            online=self._online(person),
         )
 
     @staticmethod

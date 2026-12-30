@@ -115,7 +115,7 @@ def create_app(settings: WebSettings, api: ApiClient | None = None) -> FastAPI:
     def people(
         request: Request,
         q: Annotated[str, Query(max_length=100)] = "",
-        show: Literal["all", "waiting", "old", "off"] = "all",
+        show: Literal["all", "online", "waiting", "old", "off"] = "all",
         person: int | None = None,
     ) -> Response:
         everyone = _people.validate_python(client.call("GET", "/v1/vpn/people"))

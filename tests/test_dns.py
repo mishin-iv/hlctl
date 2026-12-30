@@ -1,6 +1,8 @@
 import base64
 import json
+import re
 from datetime import UTC, datetime
+from typing import ClassVar
 from urllib.parse import parse_qs
 
 import httpx
@@ -29,11 +31,26 @@ FIGURES = {
     "blockListZones": 199153,
     "zones": 0,
 }
+CLIENTS = [
+    {"name": "172.24.0.1", "hits": 150},
+    {"name": "127.0.0.1", "domain": "localhost", "hits": 30},
+    {"name": "192.0.2.20", "domain": "laptop.lan", "hits": 15},
+    {"name": "192.0.2.21", "hits": 5},
+]
+
+
+def chart(first, total, blocked):
+    """Minutes of the last hour, as the server draws them."""
+    labels = [f"2026-01-01T00:{first + n:02}:00.0000000Z" for n in range(len(total))]
+    series = {"Total": total, "Blocked": blocked, "Clients": total}
+    return {"labels": labels, "datasets": [{"label": k, "data": v} for k, v in series.items()]}
 
 
 class FakeDns:
+    counted: ClassVar = {"all": 500, "blocked": 40, "cached": 90, "failed": 0}
+
     def stats(self):
-        return DnsStats.model_validate(FIGURES)
+        return DnsStats.model_validate(FIGURES | {"by_device": {"VPN users": 150}})
 
 
 class Technitium:
@@ -42,9 +59,13 @@ class Technitium:
     def __init__(self):
         self.tokens = set()
         self.logins = 0
+        self.chart = chart(0, [1, 1, 1, 1], [0, 0, 0, 0])
 
     def restart(self):
         self.tokens.clear()
+
+    def response(self):
+        return {"stats": FIGURES, "topClients": CLIENTS, "mainChartData": self.chart}
 
     def __call__(self, request):
         body = parse_qs(request.content.decode())
@@ -57,7 +78,7 @@ class Technitium:
             return httpx.Response(200, json={"status": "ok", "token": f"t{self.logins}"})
         if request.headers["authorization"].removeprefix("Bearer ") not in self.tokens:
             return httpx.Response(200, json={"status": "invalid-token"})
-        return httpx.Response(200, json={"status": "ok", "response": {"stats": FIGURES}})
+        return httpx.Response(200, json={"status": "ok", "response": self.response()})
 
 
 def test_figures_survive_a_restart_of_the_server():
@@ -69,6 +90,23 @@ def test_figures_survive_a_restart_of_the_server():
     server.restart()
     assert api.stats().listed == 199153
     assert server.logins == 2
+
+
+def test_every_minute_is_counted_once():
+    server = Technitium()
+    api = DnsServerApi("http://dns", "right", httpx.MockTransport(server))
+    api.stats()
+    assert api.counted["all"] == 0  # what happened before the start is unknown
+    api.stats()
+    server.chart = chart(1, [1, 7, 8, 9, 2, 3], [0, 1, 2, 3, 0, 0])
+    for _ in range(2):  # the web interface asks too
+        assert api.stats()
+        assert (api.counted["all"], api.counted["blocked"]) == (7 + 8 + 9, 1 + 2 + 3)
+
+
+def test_who_asks():
+    api = DnsServerApi("http://dns", "right", httpx.MockTransport(Technitium()))
+    assert api.stats().by_device == {"VPN users": 150, "laptop.lan": 15, "192.0.2.21": 5}
 
 
 def test_no_figures_instead_of_an_error():
@@ -85,6 +123,8 @@ def test_metrics_and_note(service, outbox, watch):
     lines = metrics.build(service, outbox, watch, FakeDns()).splitlines()
     assert "hl_dns_queries 200" in lines
     assert "hl_dns_blocked 31" in lines
+    assert 'hl_dns_device_questions{device="VPN users"} 150' in lines
+    assert 'hl_dns_questions_total{kind="blocked"} 40' in lines
     assert "hl_dns" not in metrics.build(service, outbox, watch)
     assert overview._dns_note(FakeDns().stats()) == "200 questions in an hour, 16% blocked"
     empty = DnsStats.model_validate(FIGURES | {"totalQueries": 0})
@@ -203,6 +243,39 @@ def test_one_person_chooses(ads, store, engine, backend, tmp_path, monkeypatch):
     back = profile(tokens[0])
     assert int(back["LastUpdated"]) > int(blocking["LastUpdated"])
     assert back | {"LastUpdated": ""} == normal | {"LastUpdated": ""}
+
+
+def test_default_for_everybody_without_a_choice(ads, config, store, engine, backend, tmp_path):
+    def app(default):
+        path = config / "vpn" / "xray.yaml"
+        end = f"ad_blocking: {{address: 94.140.14.14, default: {str(default).lower()}}}\n"
+        path.write_text(re.sub(r"ad_blocking: .*\n", end, path.read_text()))
+        settings = api_settings.build(load(config), store)
+        assert settings.subscription.ad_blocking_default is default
+        service = VpnService(
+            engine, backend, "https://x/p", ad_blocking=True, ad_blocking_default=default
+        )
+        return service, TestClient(create_public_app(settings, engine, service, tmp_path))
+
+    service, public = app(False)
+    ids = [service.add_person(name, i, None, "cli").id for i, name in enumerate("abc", 1)]
+    service.set_ad_block(ids[1], True, "cli")
+    service.set_ad_block(ids[1], False, "cli")  # had it and didn't want it
+    service.set_ad_block(ids[2], True, "cli")
+    tokens = [service.access(i).url.rsplit("/", 1)[1] for i in ids]
+    prefix = store.get("kv/platform/vpn/subscription-prefix")
+
+    def blocks(public):
+        links = [public.get(f"/{prefix}/{t}").headers["routing"] for t in tokens]
+        profiles = [json.loads(base64.b64decode(k.rpartition("/")[2])) for k in links]
+        return [p["RemoteDNSIP"] == "94.140.14.14" for p in profiles]
+
+    assert blocks(public) == [False, False, True]
+    service, public = app(True)
+    assert blocks(public) == [True, False, True]
+    assert [service.person(i).ad_block for i in ids] == [True, False, True]
+    service.set_ad_block(ids[0], False, "cli")
+    assert blocks(public) == [False, False, True]
 
 
 def test_not_offered_without_the_setting(service):

@@ -13,6 +13,7 @@ from hlctl.api.settings import token_secret
 from hlctl.engine.render import render
 from hlctl.inventory.loader import load
 from hlctl.monitoring.dashboards import all_dashboards
+from hlctl.vpn import service as service_module
 
 
 def scrape(api, store, client="metrics"):
@@ -52,6 +53,19 @@ def test_people_with_the_same_name_stay_apart(service, panel):
         panel.traffic[client["email"]] = [1, 1]
     service.record_traffic()
     assert len(service.person_bytes()) == 2
+
+
+def test_who_is_connected(private_api, store, service, panel, monkeypatch):
+    for number, name in enumerate(("Ann", "Bo"), 1):
+        service.add_person(name, number, None, "cli")
+    panel.traffic[panel.clients[0]["email"]] = [1, 1]
+    service.record_traffic()
+    lines = scrape(private_api, store).text.splitlines()
+    assert 'hl_vpn_person_online{person="Ann (1)"} 1' in lines
+    assert 'hl_vpn_person_online{person="Bo (2)"} 0' in lines
+    later = now() + timedelta(minutes=4)
+    monkeypatch.setattr(service_module, "now", lambda: later)
+    assert 'hl_vpn_person_online{person="Ann (1)"} 0' in scrape(private_api, store).text
 
 
 def test_an_old_report_is_not_shown_as_current(private_api, store, watch, monkeypatch):

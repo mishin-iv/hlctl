@@ -97,12 +97,20 @@ def test_people(web, service, panel):
     alex = service.add_person("Alex <i>", 1, "alex_demo", "cli")
     service.request_access(5, "new_demo", "New")
     text = web.get("/people").text
-    assert "2 people can use the VPN, 1 still on an old key. 1 person waits for you." in text
+    first = "2 people can use the VPN, 1 still on an old key."
+    assert f"{first} 0 people are connected now. 1 person waits for you." in text
     assert text.index("New</a>") < text.index("Alex &lt;i&gt;")
     assert "old_demo" not in web.get("/people?q=@ALEX").text
     assert "Alex" not in web.get("/people?show=old").text
     assert "No traffic in the last 14 days." in web.get(f"/people?person={alex.id}").text
     assert web.get("/people?person=999").status_code == 404
+    panel.traffic[panel.clients[1]["email"]] = [10, 20]
+    service.record_traffic()
+    text = web.get("/people?show=online").text
+    assert "1 person is connected now." in text
+    assert "Alex" in text
+    assert ">Connected<" in text
+    assert "old_demo" not in text
 
 
 def test_no_link_or_key_is_shown(web, service, panel):

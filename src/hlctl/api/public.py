@@ -41,6 +41,8 @@ class RoutingLinks:
             happ_profile(r, self._geo_base, 0) for r in (self._normal, self._ad_blocking) if r
         ]
         text = json.dumps(profiles if len(profiles) > 1 else profiles[0], sort_keys=True)
+        if sub.ad_blocking_default:
+            text += " default"  # people without a choice of their own switch profiles
         digest = hashlib.sha256(text.encode()).hexdigest()
         with Session(engine) as db, db.begin():
             saved = db.get(Meta, "routing-profile")

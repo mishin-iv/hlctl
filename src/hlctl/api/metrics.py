@@ -52,6 +52,9 @@ def build(
         people[_access(person)] += 1
     about = "People by how they get in."
     add("hl_vpn_people", "gauge", about, [({"access": k}, n) for k, n in people.items()])
+    about = "Uses the VPN right now."
+    online = sorted(service.person_online().items())
+    add("hl_vpn_person_online", "gauge", about, [({"person": k}, int(v)) for k, v in online])
     for name, about, rows in (
         ("hl_vpn_person_bytes_total", "Traffic of a person.", service.person_bytes()),
         ("hl_vpn_server_bytes_total", "Traffic of a VPN server.", service.server_bytes()),
@@ -75,6 +78,12 @@ def build(
             ("listed", "Domains on the block lists."),
         ):
             add(f"hl_dns_{name}", "gauge", about, [({}, getattr(stats, name))])
+        about = "DNS questions of the last hour by who asks. VPN users can't be told apart."
+        rows = [({"device": name}, hits) for name, hits in sorted(stats.by_device.items())]
+        add("hl_dns_device_questions", "gauge", about, rows)
+        about = "DNS questions, minute by minute."
+        rows = [({"kind": kind}, number) for kind, number in dns.counted.items()]
+        add("hl_dns_questions_total", "counter", about, rows)
     return "\n".join(lines) + "\n"
 
 

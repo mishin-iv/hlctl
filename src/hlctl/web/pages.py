@@ -178,6 +178,7 @@ def on_old_key(person: PersonView) -> bool:
 
 _FILTERS: dict[str, tuple[str, Callable[[PersonView], bool]]] = {
     "all": ("Everyone", lambda _: True),
+    "online": ("Connected", lambda p: p.online),
     "waiting": ("Waiting", lambda p: p.status == "pending"),
     "old": ("Still on an old key", on_old_key),
     "off": ("Switched off", lambda p: p.status == "disabled"),
@@ -209,7 +210,9 @@ def people(everyone: list[PersonView], query: str, show: str) -> list[Row]:
         for p in everyone
         if wanted(p) and needle in f"{p.username or ''} {p.display_name}".lower()
     ]
-    found.sort(key=lambda p: (p.status != "pending", -(p.month.up + p.month.down), p.id))
+    found.sort(
+        key=lambda p: (p.status != "pending", not p.online, -(p.month.up + p.month.down), p.id)
+    )
     return [
         Row(
             id=p.id,
@@ -229,6 +232,8 @@ def people_headline(everyone: list[PersonView]) -> str:
     waiting = sum(p.status == "pending" for p in everyone)
     text = f"{_people(len(active))} can use the VPN"
     text += f", {old} still on an old key." if old else "."
+    online = sum(p.online for p in everyone)
+    text += f" {_people(online)} {'is' if online == 1 else 'are'} connected now."
     if waiting:
         text += f" {_people(waiting)} {'waits' if waiting == 1 else 'wait'} for you."
     return text

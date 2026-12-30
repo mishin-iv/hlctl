@@ -8,9 +8,9 @@ type Kind = Literal["timeseries", "stat", "bargauge", "state-timeline", "table"]
 SOURCE: Json = {"type": "prometheus", "uid": "victoria"}
 WIDTH = 24
 BUSY = '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[$__rate_interval])))'
-DISKS = '{fstype=~"ext4|btrfs|xfs|zfs|vfat|exfat|ntfs3?|fuseblk"}'
-# hl-api counts VPN traffic every five minutes, so a shorter window would see gaps.
-SLOW = "15m"
+DISKS = '{fstype=~"ext4|btrfs|xfs|zfs|vfat|exfat|ntfs3?|fuseblk",mountpoint!~"/boot.*"}'
+# hl-api counts VPN traffic every minute. For panels that show one number.
+RECENT = "3m"
 
 
 def panel(
@@ -27,6 +27,7 @@ def panel(
     top: float | None = None,
     decimals: int | None = None,
     options: Json | None = None,
+    empty: str | None = None,
     mappings: list[Json] | None = None,
 ) -> Json:
     """`queries` maps a legend (or a template of one) to an expression."""
@@ -64,12 +65,14 @@ def panel(
         defaults["color"] = {"mode": "palette-classic"}
     if unit == "percent":
         defaults |= {"min": 0, "max": 100}
-    elif kind == "timeseries":
+    elif kind in ("timeseries", "bargauge"):
         defaults["min"] = 0
     if top is not None:
         defaults["max"] = top
     if decimals is not None:
         defaults["decimals"] = decimals
+    if empty is not None:
+        defaults["noValue"] = empty
     if mappings:
         defaults["mappings"] = mappings
     return {
@@ -191,7 +194,6 @@ def server() -> Json:
                 {
                     "used": memory,
                     "swap": "node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes",
-                    "installed": "node_memory_MemTotal_bytes",
                 },
                 "bytes",
             ),
@@ -237,21 +239,35 @@ def services() -> Json:
             },
         }
     ]
+    down = f"(min_over_time(hl_service_up{chosen}[$__range] @ end()) == 0)"
     return dashboard(
         "hl-services",
         "Services",
         [
             panel(
+                "Down now",
+                {"services": f"count(hl_service_up{chosen} == 0) or vector(0)"},
+                kind="stat",
+                size=(4, 5),
+                limits=(1, 2),
+                decimals=0,
+            ),
+            panel(
                 "Up and down",
-                {"{{name}}": f"hl_service_up{chosen}"},
+                {
+                    "{{name}}": f"(hl_service_up{chosen} and on(service) {down}) or "
+                    f'(label_set(1, "name", "Everything") unless on() count({down}))'
+                },
                 kind="state-timeline",
-                size=(24, 11),
+                size=(20, 5),
                 mappings=states,
+                about="Only services that were down in this period, or one line for everything.",
             ),
             panel(
                 "Processor",
                 {"{{name}}": f"100 * rate(hl_service_cpu_seconds_total{chosen}[$__rate_interval])"},
                 "none",
+                stack=True,
                 about="100 is one core. The server has four.",
                 size=(12, 10),
             ),
@@ -283,7 +299,10 @@ def services() -> Json:
 def vpn() -> Json:
     person = '{person=~"$person"}'
     stat: Any = {"kind": "stat", "size": (6, 4), "decimals": 0}
-    active = f"count(sum by (person) (increase(hl_vpn_person_bytes_total[{SLOW}])) > 100000)"
+    speed = f"8 * sum by (person) (rate(hl_vpn_person_bytes_total{person}"
+    connected = f"hl_vpn_person_online{person} == 1"
+    # Who used nothing in this period would only fill the legend.
+    used = f"sum by (person) (increase(hl_vpn_person_bytes_total{person}[$__range] @ end())) > 0"
     ranking = (
         f"topk(20, sum by (person) (increase(hl_vpn_person_bytes_total{person}[$__range])) > 0)"
     )
@@ -293,8 +312,8 @@ def vpn() -> Json:
         [
             panel(
                 "People online",
-                {"people": f"{active} or vector(0)"},
-                about="With traffic in the last 15 minutes.",
+                {"people": "sum(hl_vpn_person_online)"},
+                about="With traffic in the last three minutes.",
                 **stat,
             ),
             panel(
@@ -308,12 +327,41 @@ def vpn() -> Json:
             panel("Still on an old key", {"people": 'hl_vpn_people{access="old key"}'}, **stat),
             panel(
                 "Speed by server",
-                {"{{server}}": f"8 * sum by (server) (rate(hl_vpn_server_bytes_total[{SLOW}]))"},
+                {
+                    "{{server}}": "8 * sum by (server) "
+                    "(rate(hl_vpn_server_bytes_total[$__rate_interval]))"
+                },
                 "bps",
                 stack=True,
                 about="3x-ui is the old server, hl-tcp and hl-xhttp are the new ones.",
             ),
-            panel("People online", {"people": f"{active} or vector(0)"}, decimals=0),
+            panel(
+                "Speed by person",
+                {"{{person}}": f"{speed}[$__rate_interval])) and on(person) ({used})"},
+                "bps",
+                stack=True,
+            ),
+            panel(
+                "Connected now, by speed",
+                {"{{person}}": f"sort_desc({speed}[{RECENT}])) and on(person) ({connected}))"},
+                "bps",
+                kind="bargauge",
+                instant=True,
+                size=(12, 12),
+                empty="Nobody is connected",
+            ),
+            panel(
+                "Time connected in this period",
+                {
+                    "{{person}}": "sort_desc(60 * sum_over_time("
+                    f"hl_vpn_person_online{person}[$__range:1m]) > 0)"
+                },
+                "s",
+                kind="bargauge",
+                instant=True,
+                size=(12, 12),
+                about="Minutes with traffic in them or shortly before.",
+            ),
             panel(
                 "Most traffic in this period",
                 {"{{person}}": ranking},
@@ -323,13 +371,10 @@ def vpn() -> Json:
                 size=(12, 14),
             ),
             panel(
-                "Speed of the eight busiest people",
-                {
-                    "{{person}}": "topk_avg(8, 8 * sum by (person) (rate("
-                    f"hl_vpn_person_bytes_total{person}[{SLOW}])))"
-                },
-                "bps",
+                "People online",
+                {"people": "sum(hl_vpn_person_online)"},
                 size=(12, 14),
+                decimals=0,
             ),
         ],
         [choice("person", "Person", "label_values(hl_vpn_person_bytes_total, person)")],
@@ -348,16 +393,16 @@ def _dns() -> Json:
             panel("Devices that ask", {"devices": "hl_dns_devices"}, decimals=0, **stat),
             panel("Domains on the lists", {"domains": "hl_dns_listed"}, decimals=0, **stat),
             panel(
-                "Questions",
-                {"all": "hl_dns_queries", "blocked": "hl_dns_blocked", "cached": "hl_dns_cached"},
-                about="Every point counts the hour before it.",
-                decimals=0,
+                "Questions per minute",
+                {"{{kind}}": "60 * sum by (kind) (rate(hl_dns_questions_total[$__rate_interval]))"},
+                about="Two a minute are the server checking itself.",
             ),
             panel(
-                "Failed",
-                {"failed": "hl_dns_failed"},
-                about="Every point counts the hour before it. A few are normal.",
-                decimals=0,
+                "Questions per minute by who asks",
+                {"{{device}}": "hl_dns_device_questions / 60"},
+                stack=True,
+                about="Average of the hour before. VPN users can't be told apart yet: their "
+                "questions all come from the VPN server.",
             ),
         ],
     )

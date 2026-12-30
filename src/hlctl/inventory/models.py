@@ -206,13 +206,15 @@ class XhttpConfig(Strict):
 
 
 class AdBlocking(Strict):
-    """Lets people choose the DNS server of `dns.yaml`, one by one. Needs that file.
+    """Lets VPN users have the DNS server of `dns.yaml`. Needs that file.
 
     Their app gets `address` as its DNS server. The servers of hlctl catch questions to that
     address and pass them to hl-dns. Take a public server that blocks ads too: it answers when
     somebody connects through another server."""
 
     address: str
+    # For everybody with a subscription who has not chosen otherwise.
+    default: bool = False
 
     @field_validator("address")
     @classmethod

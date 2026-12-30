@@ -86,7 +86,7 @@ def person_card(person: PersonView) -> str:
     ]
     lines = [
         f"<b>{person_name(person)}</b>",
-        f"Status: {person.status}",
+        f"Status: {person.status}{', connected now' if person.online else ''}",
         f"Has: {' and '.join(keys) or 'no key'}",
         f"This month: {size(person.month.up + person.month.down)}",
         f"Known since: {moment(person.created_at)}",

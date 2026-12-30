@@ -96,6 +96,7 @@ def serve(
         settings.admins,
         servers,
         ad_blocking=sub.ad_blocking_routing is not None,
+        ad_blocking_default=sub.ad_blocking_default,
     )
     outbox = Outbox(engine, settings.admins, settings.schedules)
     watch = Watch(engine, settings.admins)

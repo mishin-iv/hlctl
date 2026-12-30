@@ -27,6 +27,8 @@ class PersonView(BaseModel):
     devices: int
     # None: this server doesn't offer it.
     ad_block: bool | None = None
+    # There was traffic in the last minutes.
+    online: bool = False
 
 
 class AccessView(BaseModel):

@@ -5,6 +5,7 @@ from Xray's .proto files. Checked against v26.6.27 and v26.12.22 by tests/test_x
 
 from collections.abc import Generator, Iterable, Mapping
 from typing import Protocol
+from uuid import UUID, uuid5
 
 import grpc
 
@@ -153,9 +154,19 @@ def parse_traffic(stats: Iterable[tuple[str, int]]) -> dict[str, tuple[int, int]
     return result
 
 
-def sync(server: SyncedServer, wanted: Mapping[str, str], prefix: str) -> int:
-    """Make the server accept exactly the wanted clients. Names without the prefix come
-    from its config file and stay."""
+def canonical(key: str) -> str:
+    """The UUID that Xray makes of a key. A panel accepts any text of up to 30 bytes."""
+    try:
+        return str(UUID(key))
+    except ValueError:
+        return str(uuid5(UUID(int=0), key))
+
+
+def sync(server: SyncedServer, keys: Mapping[str, str], prefix: str) -> int:
+    """Make the server accept exactly these clients. Names without the prefix come
+    from its config file and stay. One refused client doesn't keep the others out."""
+    wanted = {email: canonical(key) for email, key in keys.items()}
+    refused: BackendError | None = None
     present = {e: u for e, u in server.users().items() if e.startswith(prefix)}
     changes = 0
     for email, uuid in present.items():
@@ -164,6 +175,11 @@ def sync(server: SyncedServer, wanted: Mapping[str, str], prefix: str) -> int:
             changes += 1
     for email, uuid in wanted.items():
         if present.get(email) != uuid:
-            server.add(email, uuid)
-            changes += 1
+            try:
+                server.add(email, uuid)
+                changes += 1
+            except BackendError as exc:
+                refused = exc
+    if refused:
+        raise refused
     return changes

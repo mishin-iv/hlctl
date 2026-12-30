@@ -2,7 +2,7 @@
 
 Homelab as code. A private config repo describes the server; `hlctl` checks it and runs what it describes.
 
-**v0.2** covers VPN access on top of [3x-ui](https://github.com/MHSanaei/3x-ui) v2.4.11:
+**v0.2** covers VPN access, on its own Xray servers or on top of [3x-ui](https://github.com/MHSanaei/3x-ui) v2.4.11:
 
 - every person gets a random key and a personal subscription link, so later changes reach their devices by themselves
 - Happ-compatible subscriptions: title, update interval, monthly traffic, announcements and a routing profile
@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.9.0; dir=/var/lib/hl/hlctl
+v=0.10.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -244,6 +244,23 @@ Don't leave nginx out: the old server needs its `dest` for every connection, so 
 
 Try the new server first, then set `listed: true`. Apps pick the new key up at their next update, and until then the old server still accepts them, because people stay on both. Setting it back to `false` undoes the change.
 
+### Without the panel
+
+Once hl-api knows every key (`hlctl vpn import-legacy`), it can keep the old server's people itself. The `legacy` section takes over port 443 with the old key, so old links keep working, and 3x-ui can go:
+
+```yaml
+backend: xray                 # was threexui; remove the threexui section
+legacy:
+  site: 127.0.0.1:8094        # the old server's `dest`: hl-tcp behind nginx
+  server_names: [example.org, www.example.org]
+  private_key: {ref: kv/platform/vpn/legacy-private-key}
+  short_ids: [{ref: kv/platform/vpn/legacy-short-id-1}]    # all that old links may have
+```
+
+Copy the values from the panel's inbound first. Xray opens ports in shared mode, so `hl-legacy` starts next to a panel that runs as root on the host's network, and both serve port 443. Stop the panel when `hl-legacy` has its people (`docker logs hl-api`): new connections don't fail, open ones reconnect.
+
+To go back, start the panel again, then change the config back. New people and resets from after the switch are missing in the panel.
+
 ### From v0.1 to v0.2
 
 1. Copy the database: `hlctl api backup`. v0.1 can't open it after the upgrade, so going back means restoring this copy.
@@ -273,6 +290,10 @@ The database gets two new columns. Going back to v0.7 means restoring the copy f
 ### From v0.8 to v0.9
 
 Nothing to do. With `default: true` under `ad_blocking`, everybody with a link blocks ads unless they chose otherwise. Their app picks it up the next time it refreshes the subscription.
+
+### From v0.9 to v0.10
+
+Nothing to do. The `legacy` section and `backend: xray` replace the panel when you are ready.
 
 ## Everyday commands
 

@@ -197,6 +197,19 @@ class TcpConfig(Strict):
     listed: bool = False
 
 
+class LegacyConfig(Strict):
+    """Takes over a server with its key, so its links keep working. Needs `backend: xray` once
+    the panel is gone; before that it can run next to the panel on another port."""
+
+    # Where connections with another key go: the server of `tcp`, or the website.
+    site: str = Field(pattern=r"^[\w.-]+:\d{1,5}$")
+    port: int = Field(default=443, gt=0, lt=65536)
+    # Every name and short id that an old link may have.
+    server_names: list[str] = Field(min_length=1)
+    private_key: SecretRef
+    short_ids: list[SecretRef] = Field(min_length=1)
+
+
 class XhttpConfig(Strict):
     """A separate Xray behind the main port's fallback. hl-api gives it the same people."""
 
@@ -237,10 +250,12 @@ class ExtraServer(Strict):
 class VpnServer(Document):
     kind: Literal["VpnServer"]
     node: Name
-    backend: Literal["threexui"]
-    threexui: ThreexuiConfig
+    # Who holds the old keys: the 3x-ui panel, or nobody but hlctl itself.
+    backend: Literal["threexui", "xray"]
+    threexui: ThreexuiConfig | None = None
     link: LinkConfig
     extra_servers: list[ExtraServer] = []
+    legacy: LegacyConfig | None = None
     tcp: TcpConfig | None = None
     xhttp: XhttpConfig | None = None
     ad_blocking: AdBlocking | None = None
@@ -252,6 +267,14 @@ class VpnServer(Document):
     def _xhttp_is_set(self) -> Self:
         if self.xhttp is None and any(s.transport == "xhttp" for s in self.extra_servers):
             raise ValueError("a server with transport xhttp needs the xhttp section")
+        return self
+
+    @model_validator(mode="after")
+    def _backend_is_set(self) -> Self:
+        if (self.backend == "threexui") != (self.threexui is not None):
+            raise ValueError("the threexui section belongs to backend: threexui, and only to it")
+        if self.backend == "xray" and self.legacy is None and self.tcp is None:
+            raise ValueError("backend: xray needs the legacy or the tcp section")
         return self
 
 

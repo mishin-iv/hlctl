@@ -333,7 +333,7 @@ def vpn() -> Json:
                 },
                 "bps",
                 stack=True,
-                about="3x-ui is the old server, hl-tcp and hl-xhttp are the new ones.",
+                about="3x-ui or hl-legacy is the old server, hl-tcp and hl-xhttp are the new ones.",
             ),
             panel(
                 "Speed by person",

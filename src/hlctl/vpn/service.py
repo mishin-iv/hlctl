@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from threading import RLock
 from uuid import uuid4
 
-from sqlalchemy import Engine, delete, func, select
+from sqlalchemy import Engine, delete, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -40,6 +40,7 @@ from hlctl.vpn.views import (
     PersonView,
     Usage,
 )
+from hlctl.vpn.xray import LEGACY
 
 _TAG_ALPHABET = string.ascii_lowercase + string.digits
 # The old bot stored every user without a Telegram username under this name.
@@ -87,17 +88,21 @@ class VpnService:
     def __init__(
         self,
         engine: Engine,
-        backend: VpnBackend,
+        backend: VpnBackend | None,
         subscription_base: str,
         admins: Sequence[int] = (),
         servers: Mapping[str, xray_api.SyncedServer] | None = None,
         ad_blocking: bool = False,
         ad_blocking_default: bool = False,
+        legacy: xray_api.SyncedServer | None = None,
     ) -> None:
         self._engine = engine
         self._admins = admins
         self._backend = backend
-        self._servers = servers or {}
+        # Everybody is on the legacy server: old keys, and new ones for apps that have not
+        # refreshed their link. The others don't know the old keys.
+        self._legacy = legacy
+        self._servers = {**({LEGACY.name: legacy} if legacy else {}), **(servers or {})}
         self._ad_blocking = ad_blocking
         self._ad_blocking_default = ad_blocking_default
         # Last traffic by person. Xray can't say who is connected: it leaves out connections
@@ -117,24 +122,28 @@ class VpnService:
             self.sync_servers()
 
     def sync_servers(self) -> None:
-        """Bring the servers next to the panel in line with the database. A failure there
+        """Bring the servers of hlctl in line with the database. A failure there
         must not fail the change itself: this runs again every few seconds."""
         if not self._servers:
             return
         with self._lock, Session(self._engine) as db:
             rows = db.execute(
-                select(Client.email, Client.uuid)
-                .join(Person)
+                select(Client.email, Client.uuid, Client.kind)
+                .outerjoin(Person)
                 .where(
-                    Client.kind == ClientKind.CURRENT,
                     Client.enabled,
-                    Person.status == PersonStatus.ACTIVE,
+                    # A key without an owner is shared by people we don't know.
+                    or_(Client.person_id.is_(None), Person.status == PersonStatus.ACTIVE),
                 )
-            )
-            wanted = {email: uuid for email, uuid in rows}
+            ).all()
+            everybody = {email: uuid for email, uuid, _ in rows}
+            current = {email: uuid for email, uuid, kind in rows if kind == ClientKind.CURRENT}
             for name, server in self._servers.items():
+                old = server is self._legacy
                 try:
-                    changes = xray_api.sync(server, wanted, OWN_PREFIX)
+                    changes = xray_api.sync(
+                        server, everybody if old else current, "" if old else OWN_PREFIX
+                    )
                 except BackendError as exc:
                     self._note(name, exc)
                     continue
@@ -308,6 +317,8 @@ class VpnService:
 
     def import_legacy(self, actor: str) -> ImportView:
         """Record the clients that exist on the server. Changes nothing there."""
+        if self._backend is None:
+            raise ConflictError("there is no 3x-ui panel to import from")
         imported = known = 0
         unowned: list[str] = []
         fresh: set[int] = set()
@@ -435,7 +446,7 @@ class VpnService:
         # The lock is taken before listing, so a client created meanwhile can't be missed
         # or counted from a stale list.
         with self._change() as db:
-            remotes = {c.email: c for c in self._backend.list_clients()}
+            remotes = {c.email: c for c in self._backend.list_clients()} if self._backend else {}
             today = now().date()
             changed = 0
             for client in db.scalars(select(Client)):
@@ -610,7 +621,8 @@ class VpnService:
             person.clients.append(client)
             self._log(db, actor, "create-client", person)
             db.flush()
-            self._backend.add_client(client.uuid, client.email)
+            if self._backend:
+                self._backend.add_client(client.uuid, client.email)
             created = True
         return created
 
@@ -623,12 +635,14 @@ class VpnService:
         person.subscription.rotated_at = now()
         self._log(db, actor, "reset", person)
         db.flush()
-        self._backend.replace_uuid(old, current.uuid)
+        if self._backend:
+            self._backend.replace_uuid(old, current.uuid)
         return self._access(person, created=True)
 
     def _switch(self, client: Client, enabled: bool) -> None:
         if client.enabled != enabled:
-            self._backend.set_enabled(client.uuid, enabled)
+            if self._backend:
+                self._backend.set_enabled(client.uuid, enabled)
             client.enabled = enabled
 
     def _access(self, person: Person, created: bool) -> AccessView:

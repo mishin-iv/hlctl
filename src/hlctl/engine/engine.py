@@ -251,7 +251,7 @@ class Engine:
         projects = [p for p in desired.render.projects if p.name in changed]
         for project in desired.render.projects:
             for folder in project.folders:
-                self._host.folder(folder.path, folder.owner)
+                self._host.folder(folder.path, folder.owner, folder.mode)
         if desired.render.geo:
             geo.fetch(desired.render.geo, self._host.path(GEO))
         for project in projects:

@@ -84,9 +84,10 @@ class DnsSettings(Frozen):
 
 class ApiSettings(Frozen):
     tokens: list[TokenSettings]
-    threexui: ThreexuiSettings
+    threexui: ThreexuiSettings | None = None
     link: LinkSettings
     extra_links: list[ExtraLink] = []
+    legacy: bool = False
     tcp: bool = False
     xhttp: bool = False
     subscription: SubscriptionSettings
@@ -126,6 +127,18 @@ def _link(vpn: VpnServer, store: SecretStore) -> LinkSettings:
     )
 
 
+def _panel(vpn: VpnServer, store: SecretStore) -> ThreexuiSettings | None:
+    panel = vpn.threexui
+    if panel is None:
+        return None
+    return ThreexuiSettings(
+        url=panel.url,
+        inbound_id=panel.inbound_id,
+        tls_verify=panel.tls_verify,
+        login=store.get_model(panel.login.ref, PanelLogin),
+    )
+
+
 def _ad_blocking_routing(vpn: VpnServer, routing: HappRouting) -> HappRouting | None:
     if vpn.ad_blocking is None:
         return None
@@ -136,7 +149,6 @@ def _ad_blocking_routing(vpn: VpnServer, routing: HappRouting) -> HappRouting | 
 
 def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
     vpn, sub = inventory.vpn, inventory.subscription
-    login = store.get_model(vpn.threexui.login.ref, PanelLogin)
     prefix = store.ensure(PREFIX_SECRET, sub.prefix.generate)
     spec = GenerateSpec(kind="token", length=43)
     tokens = [
@@ -149,14 +161,10 @@ def build(inventory: Inventory, store: SecretStore) -> ApiSettings:
     ]
     return ApiSettings(
         tokens=tokens,
-        threexui=ThreexuiSettings(
-            url=vpn.threexui.url,
-            inbound_id=vpn.threexui.inbound_id,
-            tls_verify=vpn.threexui.tls_verify,
-            login=login,
-        ),
+        threexui=_panel(vpn, store),
         link=_link(vpn, store),
         extra_links=_extra_links(vpn, store),
+        legacy=vpn.legacy is not None,
         tcp=vpn.tcp is not None,
         xhttp=vpn.xhttp is not None,
         subscription=SubscriptionSettings(

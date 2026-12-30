@@ -1,0 +1,25 @@
+# The old VPN server without the panel: port 443 with the old key, so old links keep working.
+# Connections with another key go on to hl-tcp.
+# Newer Xray versions refuse old apps; try one with them before changing the image.
+name: hl-legacy
+services:
+  hl-legacy:
+    image: ghcr.io/xtls/xray-core:26.6.27
+    container_name: hl-legacy
+    command: [run, -c, /run/hl/legacy.json]
+    # On the host's network only root may open port 443. It gets no other right of root.
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    network_mode: host          # listens on port 443 and an abstract socket for hl-api
+    environment:
+      XRAY_LOCATION_ASSET: /geo
+    volumes:
+      - /var/lib/hl/run/hl-legacy:/run/hl:ro
+      - /var/lib/hl/geo:/geo:ro
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

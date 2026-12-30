@@ -17,7 +17,7 @@ from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, GeoFiles
 from hlctl.monitoring import config as monitoring
 from hlctl.telegram import settings as telegram_settings
-from hlctl.vpn.xray import tcp_config, xhttp_config
+from hlctl.vpn.xray import legacy_config, tcp_config, xhttp_config
 from hlctl.web import settings as web_settings
 
 CONTAINER_UID = 10001
@@ -47,6 +47,7 @@ class Folder(Stored):
 
     path: str
     owner: int = 0
+    mode: int = 0o700
 
 
 class Project(Stored):
@@ -86,6 +87,10 @@ def render(inventory: Inventory) -> Render:
         )
     store = Placeholders()
     projects: list[Project] = []
+    if inventory.vpn.legacy is not None:
+        settings = legacy_config(inventory.vpn, store)
+        # Root without any right but opening port 443, so its files have to be root's own.
+        projects.append(_project("hl-legacy", "legacy.json", settings, [GEO], manual=True, uid=0))
     if inventory.vpn.tcp is not None:
         settings = tcp_config(inventory.vpn, store)
         projects.append(_project("hl-tcp", "tcp.json", settings, [GEO], manual=True))
@@ -133,14 +138,22 @@ def _project(
     data: list[str] | None = None,
     database: str | None = None,
     manual: bool = False,
+    uid: int = CONTAINER_UID,
 ) -> Project:
     text = json.dumps(settings.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
     run = f"/var/lib/hl/run/{name}"
     return Project(
         name=name,
-        folders=[Folder(path=path, owner=CONTAINER_UID) for path in [run, *(data or [])]],
+        folders=[
+            Folder(path=run, owner=uid),
+            # The geo files are public, and every server reads them.
+            *(
+                Folder(path=path, owner=CONTAINER_UID, mode=0o755 if path == GEO else 0o700)
+                for path in data or []
+            ),
+        ],
         files=[
-            File(path=f"{run}/{settings_name}", text=text, mode=0o400, owner=CONTAINER_UID),
+            File(path=f"{run}/{settings_name}", text=text, mode=0o400, owner=uid),
             File(path=compose_path(name), text=_compose(name)),
         ],
         database=database,

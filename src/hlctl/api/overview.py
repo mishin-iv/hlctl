@@ -9,7 +9,7 @@ from hlctl.format import ago
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import PANEL, VpnService
 from hlctl.vpn.views import PersonView
-from hlctl.vpn.xray import TCP, XHTTP
+from hlctl.vpn.xray import LEGACY, TCP, XHTTP
 
 DAYS = 14
 EVENTS = 12
@@ -52,6 +52,7 @@ def _notes(people: list[PersonView], outbox: Outbox) -> dict[str, str]:
         TCP.name: new,
         XHTTP.name: new,
         PANEL: f"{old} with an old key",
+        LEGACY.name: f"{old} with an old key",
     }
 
 

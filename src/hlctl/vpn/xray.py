@@ -1,10 +1,11 @@
 """The configs of the VPN servers that hlctl runs itself, each in its own container.
 
+`hl-legacy` holds port 443 with the key of an older server, so old links keep working.
 `hl-tcp` speaks Reality. It listens on loopback: traffic comes from whatever holds port 443.
 `hl-xhttp` gets its traffic from the fallback of a Reality server, which has already removed
 the encryption, so it listens in plain text and must stay on loopback."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import RootModel
@@ -22,6 +23,7 @@ class LocalServer:
     name: str
     port: int
     tag: str
+    listen: str | None = "127.0.0.1"
 
     @property
     def api_target(self) -> str:
@@ -29,6 +31,7 @@ class LocalServer:
         return f"unix-abstract:{self.name}"
 
 
+LEGACY = LocalServer("hl-legacy", 443, "legacy", listen=None)
 TCP = LocalServer("hl-tcp", 8093, "tcp")
 XHTTP = LocalServer("hl-xhttp", 8092, "xhttp")
 
@@ -37,26 +40,47 @@ class XrayConfig(RootModel[dict[str, Any]]):
     pass
 
 
+def legacy_config(vpn: VpnServer, store: SecretStore) -> XrayConfig:
+    old = vpn.legacy
+    if old is None:
+        raise ConfigError("vpn/xray.yaml has no legacy section")
+    stream = _reality(
+        old.site,
+        old.server_names,
+        store.get(old.private_key.ref),
+        [store.get(short_id.ref) for short_id in old.short_ids],
+    )
+    return _config(vpn, replace(LEGACY, port=old.port), _reality_settings(vpn), stream)
+
+
 def tcp_config(vpn: VpnServer, store: SecretStore) -> XrayConfig:
     """Starts without clients: hl-api adds them within seconds."""
     if vpn.tcp is None:
         raise ConfigError("vpn/xray.yaml has no tcp section")
     key = store.ensure_reality(REALITY_SECRET)
+    stream = _reality(vpn.tcp.site, [vpn.link.server_name], key.private_key, [key.short_id])
+    return _config(vpn, TCP, _reality_settings(vpn), stream)
+
+
+def _reality_settings(vpn: VpnServer) -> dict[str, Any]:
     settings: dict[str, Any] = {"clients": [], "decryption": "none"}
     if vpn.xhttp is not None:
         settings["fallbacks"] = [{"dest": f"127.0.0.1:{XHTTP.port}"}]
-    stream = {
+    return settings
+
+
+def _reality(site: str, names: list[str], key: str, short_ids: list[str]) -> dict[str, Any]:
+    return {
         "network": "tcp",
         "security": "reality",
         "realitySettings": {
-            # Everyone without a key gets the website, whatever name they ask for.
-            "dest": vpn.tcp.site,
-            "serverNames": [vpn.link.server_name],
-            "privateKey": key.private_key,
-            "shortIds": [key.short_id],
+            # Everyone without a key goes there, whatever name they ask for.
+            "dest": site,
+            "serverNames": names,
+            "privateKey": key,
+            "shortIds": short_ids,
         },
     }
-    return _config(vpn, TCP, settings, stream)
 
 
 def xhttp_config(vpn: VpnServer, store: SecretStore) -> XrayConfig:
@@ -108,7 +132,7 @@ def _config(
             "inbounds": [
                 {
                     "tag": server.tag,
-                    "listen": "127.0.0.1",
+                    **({"listen": server.listen} if server.listen else {}),
                     "port": server.port,
                     "protocol": "vless",
                     "settings": settings,

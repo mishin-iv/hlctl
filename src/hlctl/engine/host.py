@@ -37,10 +37,11 @@ class Host:
             and (live.owner == wanted.owner or not self._owners)
         )
 
-    def folder(self, path: str, owner: int) -> None:
+    def folder(self, path: str, owner: int, mode: int = 0o700) -> None:
         real = self.path(path)
         if not real.is_dir():
             real.mkdir(mode=0o700, parents=True)
+            real.chmod(mode)
             self._own(real, owner)
 
     def write(self, path: str, content: Content) -> None:

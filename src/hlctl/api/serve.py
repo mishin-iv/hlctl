@@ -17,7 +17,7 @@ from hlctl.errors import HlctlError
 from hlctl.telegram.outbox import Outbox
 from hlctl.vpn.service import VpnService
 from hlctl.vpn.threexui import Login, ThreexuiBackend
-from hlctl.vpn.xray import TCP, XHTTP
+from hlctl.vpn.xray import LEGACY, TCP, XHTTP
 from hlctl.vpn.xray_api import XrayServer
 
 LOOPBACK = "127.0.0.1"
@@ -75,14 +75,19 @@ def serve(
     engine = make_engine(data_dir / "hl.db")
     migrate(engine)
     panel = settings.threexui
-    backend = ThreexuiBackend(
-        panel.url,
-        panel.inbound_id,
-        Login(panel.login.username, panel.login.password, panel.login.base_path),
-        flow=settings.link.flow,
-        tls_verify=panel.tls_verify,
-    )
+    backend = None
+    if panel:
+        backend = ThreexuiBackend(
+            panel.url,
+            panel.inbound_id,
+            Login(panel.login.username, panel.login.password, panel.login.base_path),
+            flow=settings.link.flow,
+            tls_verify=panel.tls_verify,
+        )
     sub = settings.subscription
+    legacy = None
+    if settings.legacy:
+        legacy = XrayServer(LEGACY.api_target, LEGACY.tag, settings.link.flow)
     servers: dict[str, XrayServer] = {}
     if settings.tcp:
         servers[TCP.name] = XrayServer(TCP.api_target, TCP.tag, settings.link.flow)
@@ -97,6 +102,7 @@ def serve(
         servers,
         ad_blocking=sub.ad_blocking_routing is not None,
         ad_blocking_default=sub.ad_blocking_default,
+        legacy=legacy,
     )
     outbox = Outbox(engine, settings.admins, settings.schedules)
     watch = Watch(engine, settings.admins)
@@ -147,9 +153,10 @@ def serve(
         public.should_exit = True
         for thread in threads:
             thread.join(timeout=15)
-        backend.close()
+        if backend:
+            backend.close()
         if dns is not None:
             dns.close()
-        for server in servers.values():
+        for server in [*servers.values(), *([legacy] if legacy else [])]:
             server.close()
         engine.dispose()

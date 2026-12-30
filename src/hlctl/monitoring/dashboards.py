@@ -9,8 +9,9 @@ SOURCE: Json = {"type": "prometheus", "uid": "victoria"}
 WIDTH = 24
 BUSY = '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[$__rate_interval])))'
 DISKS = '{fstype=~"ext4|btrfs|xfs|zfs|vfat|exfat|ntfs3?|fuseblk",mountpoint!~"/boot.*"}'
-# hl-api counts VPN traffic every minute. For panels that show one number.
-RECENT = "3m"
+# How often the figures of the machine and the VPN are read. Everything else: once a minute.
+LIVE_SECONDS = 10
+RECENT = "40s"  # the speed "now"
 
 
 def panel(
@@ -29,8 +30,11 @@ def panel(
     options: Json | None = None,
     empty: str | None = None,
     mappings: list[Json] | None = None,
+    live: bool = False,
+    side: bool = False,
 ) -> Json:
-    """`queries` maps a legend (or a template of one) to an expression."""
+    """`queries` maps a legend (or a template of one) to an expression. `live` figures are read
+    every few seconds. `side` puts the legend next to the graph, with the last value."""
     custom: Json = {}
     if kind == "timeseries":
         custom = {"fillOpacity": 25 if stack else 8, "lineWidth": 1, "showPoints": "never"}
@@ -39,6 +43,14 @@ def panel(
             "legend": {"displayMode": "list", "placement": "bottom"},
             "tooltip": {"mode": "multi", "sort": "desc"},
         }
+        if side:
+            base["legend"] = {
+                "displayMode": "table",
+                "placement": "right",
+                "calcs": ["lastNotNull"],
+                "sortBy": "Last *",
+                "sortDesc": True,
+            }
     elif kind == "state-timeline":
         custom = {"fillOpacity": 70, "lineWidth": 0}
         base = {"showValue": "never", "mergeValues": True, "legend": {"showLegend": False}}
@@ -92,6 +104,7 @@ def panel(
                 "instant": instant,
                 "range": not instant,
             }
+            | ({"interval": f"{LIVE_SECONDS}s"} if live else {})
             for number, (legend, expression) in enumerate(queries.items())
         ],
     }
@@ -115,7 +128,12 @@ def choice(name: str, label: str, query: str) -> Json:
 
 
 def dashboard(
-    uid: str, title: str, panels: list[Json], choices: list[Json] | None = None, since: str = "24h"
+    uid: str,
+    title: str,
+    panels: list[Json],
+    choices: list[Json] | None = None,
+    since: str = "24h",
+    refresh: str = "1m",
 ) -> Json:
     x = y = row = 0
     placed: list[Json] = []
@@ -134,7 +152,7 @@ def dashboard(
         "schemaVersion": 41,
         "editable": False,
         "graphTooltip": 1,
-        "refresh": "1m",
+        "refresh": refresh,
         "time": {"from": f"now-{since}", "to": "now"},
         "links": [link | {"title": "Dashboards", "includeVars": False}],
         "templating": {"list": choices or []},
@@ -188,6 +206,7 @@ def server() -> Json:
                 },
                 "percent",
                 stack=True,
+                live=True,
             ),
             panel(
                 "Memory",
@@ -204,6 +223,7 @@ def server() -> Json:
                     "{{device}} out": f"8 * rate(node_network_transmit_bytes_total{net})",
                 },
                 "bps",
+                live=True,
             ),
             panel("Temperature", {"processor": "max(node_thermal_zone_temp)"}, "celsius"),
             panel(
@@ -213,6 +233,7 @@ def server() -> Json:
                     "{{device}} write": f"rate(node_disk_written_bytes_total{drives})",
                 },
                 "Bps",
+                live=True,
             ),
             panel(
                 "Disks",
@@ -224,6 +245,7 @@ def server() -> Json:
                 decimals=0,
             ),
         ],
+        refresh=f"{LIVE_SECONDS}s",
         since="6h",
     )
 
@@ -332,14 +354,20 @@ def vpn() -> Json:
                     "(rate(hl_vpn_server_bytes_total[$__rate_interval]))"
                 },
                 "bps",
+                size=(24, 10),
                 stack=True,
+                live=True,
+                side=True,
                 about="3x-ui or hl-legacy is the old server, hl-tcp and hl-xhttp are the new ones.",
             ),
             panel(
                 "Speed by person",
                 {"{{person}}": f"{speed}[$__rate_interval])) and on(person) ({used})"},
                 "bps",
+                size=(24, 12),
                 stack=True,
+                live=True,
+                side=True,
             ),
             panel(
                 "Connected now, by speed",
@@ -378,6 +406,7 @@ def vpn() -> Json:
             ),
         ],
         [choice("person", "Person", "label_values(hl_vpn_person_bytes_total, person)")],
+        refresh=f"{LIVE_SECONDS}s",
     )
 
 

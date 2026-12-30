@@ -14,17 +14,46 @@ CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 type Sample = tuple[Mapping[str, str], float | None]
 
 
-def build(
-    service: VpnService, outbox: Outbox, watch: Watch, dns: DnsServerApi | None = None
-) -> str:
-    lines: list[str] = []
+class Page:
+    def __init__(self) -> None:
+        self._lines: list[str] = []
 
-    def add(name: str, kind: str, about: str, samples: Iterable[Sample]) -> None:
+    def add(self, name: str, kind: str, about: str, samples: Iterable[Sample]) -> None:
         rows = [
             f"{name}{_labels(labels)} {value}" for labels, value in samples if value is not None
         ]
         if rows:
-            lines.extend((f"# HELP {name} {about}", f"# TYPE {name} {kind}", *rows))
+            self._lines.extend((f"# HELP {name} {about}", f"# TYPE {name} {kind}", *rows))
+
+    def text(self) -> str:
+        return "\n".join(self._lines) + "\n"
+
+
+def live(service: VpnService) -> str:
+    """Who uses the VPN and how much. A page of its own, because it is read very often."""
+    page = Page()
+    about = "Uses the VPN right now."
+    online = sorted(service.person_online().items())
+    page.add("hl_vpn_person_online", "gauge", about, [({"person": k}, int(v)) for k, v in online])
+    for name, about, rows in (
+        ("hl_vpn_person_bytes_total", "Traffic of a person.", service.person_bytes()),
+        ("hl_vpn_server_bytes_total", "Traffic of a VPN server.", service.server_bytes()),
+    ):
+        label = "person" if "person" in name else "server"
+        both = [
+            ({label: who, "direction": direction}, value)
+            for who, (up, down) in sorted(rows.items())
+            for direction, value in (("up", up), ("down", down))
+        ]
+        page.add(name, "counter", about, both)
+    return page.text()
+
+
+def build(
+    service: VpnService, outbox: Outbox, watch: Watch, dns: DnsServerApi | None = None
+) -> str:
+    page = Page()
+    add = page.add
 
     status = watch.status()
     add("hl_info", "gauge", "The running version.", [({"version": __version__}, 1)])
@@ -52,20 +81,6 @@ def build(
         people[_access(person)] += 1
     about = "People by how they get in."
     add("hl_vpn_people", "gauge", about, [({"access": k}, n) for k, n in people.items()])
-    about = "Uses the VPN right now."
-    online = sorted(service.person_online().items())
-    add("hl_vpn_person_online", "gauge", about, [({"person": k}, int(v)) for k, v in online])
-    for name, about, rows in (
-        ("hl_vpn_person_bytes_total", "Traffic of a person.", service.person_bytes()),
-        ("hl_vpn_server_bytes_total", "Traffic of a VPN server.", service.server_bytes()),
-    ):
-        label = "person" if "person" in name else "server"
-        both = [
-            ({label: who, "direction": direction}, value)
-            for who, (up, down) in sorted(rows.items())
-            for direction, value in (("up", up), ("down", down))
-        ]
-        add(name, "counter", about, both)
     telegram = outbox.status()
     add("hl_telegram_waiting", "gauge", "Messages not sent yet.", [({}, telegram.waiting)])
     if dns is not None and (stats := dns.stats()) is not None:
@@ -84,7 +99,7 @@ def build(
         about = "DNS questions, minute by minute."
         rows = [({"kind": kind}, number) for kind, number in dns.counted.items()]
         add("hl_dns_questions_total", "counter", about, rows)
-    return "\n".join(lines) + "\n"
+    return page.text()
 
 
 def _access(person: PersonView) -> str:

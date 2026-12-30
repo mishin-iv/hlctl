@@ -95,7 +95,7 @@ class ApiSettings(Frozen):
     admins: list[int] = []
     schedules: list[ScheduleSettings] = []
     dns: DnsSettings | None = None
-    poll_seconds: int = 60
+    poll_seconds: int = 10  # reading the traffic; it is stored once a minute
 
 
 def _extra_links(vpn: VpnServer, store: SecretStore) -> list[ExtraLink]:

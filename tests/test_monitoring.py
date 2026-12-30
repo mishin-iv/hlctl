@@ -16,9 +16,13 @@ from hlctl.monitoring.dashboards import all_dashboards
 from hlctl.vpn import service as service_module
 
 
-def scrape(api, store, client="metrics"):
+def scrape(api, store, client="metrics", page="/metrics"):
     headers = {"authorization": f"Bearer {store.get(token_secret(client))}"}
-    return api.get("/metrics", headers=headers)
+    return api.get(page, headers=headers)
+
+
+def live(api, store):
+    return scrape(api, store, page="/metrics/live").text
 
 
 def report(*services):
@@ -35,7 +39,7 @@ def test_metrics(private_api, store, service, watch, panel):
     watch.report(report(name))
     answer = scrape(private_api, store)
     assert answer.headers["content-type"].startswith("text/plain; version=0.0.4")
-    lines = answer.text.splitlines()
+    lines = answer.text.splitlines() + live(private_api, store).splitlines()
     assert 'hl_service_up{service="hl-api",name="Links"} 1' in lines
     assert 'hl_service_cpu_seconds_total{service="hl-api",name="Links"} 1.5' in lines
     assert 'hl_vpn_person_bytes_total{person="@bo_demo",direction="down"} 2000' in lines
@@ -60,12 +64,12 @@ def test_who_is_connected(private_api, store, service, panel, monkeypatch):
         service.add_person(name, number, None, "cli")
     panel.traffic[panel.clients[0]["email"]] = [1, 1]
     service.record_traffic()
-    lines = scrape(private_api, store).text.splitlines()
+    lines = live(private_api, store).splitlines()
     assert 'hl_vpn_person_online{person="Ann (1)"} 1' in lines
     assert 'hl_vpn_person_online{person="Bo (2)"} 0' in lines
     later = now() + timedelta(minutes=4)
     monkeypatch.setattr(service_module, "now", lambda: later)
-    assert 'hl_vpn_person_online{person="Ann (1)"} 0' in scrape(private_api, store).text
+    assert 'hl_vpn_person_online{person="Ann (1)"} 0' in live(private_api, store)
 
 
 def test_an_old_report_is_not_shown_as_current(private_api, store, watch, monkeypatch):
@@ -114,7 +118,7 @@ def test_dashboards_ask_only_for_metrics_that_exist(
     service.record_traffic()
     full = {"memory": 1, "cpu": 1.0, "restarts": 1, "since": now()}
     watch.report(report(ServiceView(id="x", name="X", up=True, state="Up", **full)))
-    text = scrape(private_api, store).text + metrics.build(service, outbox, watch, FakeDns())
+    text = metrics.build(service, outbox, watch, FakeDns()) + live(private_api, store)
     known = set(re.findall(r"^# TYPE (\w+)", text, re.MULTILINE))
     asked = set(re.findall(r"\bhl_\w+", json.dumps(all_dashboards(dns=True))))
     assert asked

@@ -7,7 +7,7 @@ import yaml
 
 from hlctl.api.settings import token_secret
 from hlctl.inventory.models import GenerateSpec, Monitoring
-from hlctl.monitoring.dashboards import all_dashboards
+from hlctl.monitoring.dashboards import LIVE_SECONDS, all_dashboards
 from hlctl.secrets.store import SecretStore
 
 NAME = "hl-monitoring"
@@ -45,11 +45,19 @@ def _scrape() -> dict[str, Any]:
         return {"job_name": name, "static_configs": [{"targets": [target]}], **more}
 
     return {
-        "global": {"scrape_interval": "30s"},
+        "global": {"scrape_interval": f"{LIVE_SECONDS}s"},
         "scrape_configs": [
             job("node", NODE),
             # The agent reports once a minute.
             job("hl-api", API, scrape_interval="60s", bearer_token_file="/run/hl/token"),  # noqa: S106
+            job(
+                "hl-api-live",
+                API,
+                metrics_path="/metrics/live",
+                bearer_token_file="/run/hl/token",  # noqa: S106
+                # The name of the job that had these figures before, so the lines go on.
+                metric_relabel_configs=[{"target_label": "job", "replacement": "hl-api"}],
+            ),
             job("victoria", VICTORIA, scrape_interval="60s"),
         ],
     }

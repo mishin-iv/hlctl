@@ -87,6 +87,22 @@ def test_traffic_of_all_servers_adds_up(service, second, third, panel):
     assert (month.up, month.down) == (111, 222)
 
 
+def test_live_figures_before_they_are_stored(service, second, panel):
+    person = service.add_person("Alex", 1, None, "cli")
+    email = panel.clients[0]["email"]
+    second.used = {email: (1, 2), "shared": (5, 5)}
+    service.read_traffic()
+    second.used = {email: (10, 20)}
+    service.read_traffic()
+    assert service.person(person.id).online
+    assert service.person(person.id).month.up == 0
+    assert service.person_bytes() == {"Alex (1)": (11, 22)}
+    assert service.record_traffic() == 1
+    assert service.record_traffic() == 0
+    assert service.person(person.id).month.up == 11
+    assert service.person_bytes() == {"Alex (1)": (11, 22)}
+
+
 def test_one_server_down_and_back(service, second, third, panel, caplog):
     second.down = True
     person = service.add_person("Alex", 1, None, "cli")

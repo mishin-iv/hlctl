@@ -109,6 +109,9 @@ class VpnService:
         # from 127.0.0.1, and here all of them come from there.
         self._used: dict[int, datetime] = {}
         self._down: set[str] = set()
+        # Traffic by client name that is not in the database yet.
+        self._pending: dict[str, tuple[int, int]] = {}
+        self._fresh: set[str] = set()  # names among them that were used since the last look
         # Since the start of this process, for the metrics.
         self._moved: dict[str, tuple[int, int]] = {}
         self._base = subscription_base.rstrip("/")
@@ -393,14 +396,21 @@ class VpnService:
 
     def person_bytes(self) -> dict[str, tuple[int, int]]:
         """Everything each person has used since the first record."""
-        with Session(self._engine) as db:
+        # Under the lock, or traffic on its way to the database counts twice or not at all.
+        with self._lock, Session(self._engine) as db:
             rows = db.execute(
                 select(Person, func.sum(Traffic.up_bytes), func.sum(Traffic.down_bytes))
                 .join(Client, Client.person_id == Person.id)
                 .join(Traffic, Traffic.client_id == Client.id)
                 .group_by(Person.id)
             )
-            return {_unique_label(p): (int(up), int(down)) for p, up, down in rows}
+            result = {_unique_label(p): (int(up), int(down)) for p, up, down in rows}
+            for client in self._pending_clients(db):
+                if client.person is not None:
+                    name, (up, down) = _unique_label(client.person), self._pending[client.email]
+                    before = result.get(name, (0, 0))
+                    result[name] = (before[0] + up, before[1] + down)
+            return result
 
     def person_online(self) -> dict[str, bool]:
         """Everybody who can use the VPN, and whether they do right now."""
@@ -441,8 +451,24 @@ class VpnService:
 
     # Background and public endpoint
 
+    def read_traffic(self) -> None:
+        """Ask the servers what each client used since the last time. Cheap, for live figures."""
+        with self._lock:
+            for name, server in self._servers.items():
+                self._read_server(name, server)
+            if self._pending:
+                with Session(self._engine) as db:
+                    self._note_use(db)
+
     def record_traffic(self) -> int:
-        """Add what each client used since the last poll to today's totals."""
+        """Add what each client used since the last time to today's totals."""
+        with self._lock:
+            changed = self._record()
+            # Only now it is surely in the database.
+            self._pending.clear()
+        return changed
+
+    def _record(self) -> int:
         # The lock is taken before listing, so a client created meanwhile can't be missed
         # or counted from a stale list.
         with self._change() as db:
@@ -455,20 +481,31 @@ class VpnService:
                     continue
                 changed += self._add_usage(db, client, remote, today)
             for name, server in self._servers.items():
-                changed += self._record_server(db, name, server, today)
+                self._read_server(name, server)
+            for client in self._pending_clients(db):
+                changed += self._count(db, client, *self._pending[client.email], today)
+            self._note_use(db)
         return changed
 
-    def _record_server(
-        self, db: Session, name: str, server: xray_api.SyncedServer, today: date
-    ) -> int:
+    def _read_server(self, name: str, server: xray_api.SyncedServer) -> None:
         try:
             used = server.take_traffic()
         except BackendError as exc:
             self._note(name, exc)
-            return 0
+            return
         self._move(name, sum(up for up, _ in used.values()), sum(down for _, down in used.values()))
-        clients = db.scalars(select(Client).where(Client.email.in_(used)))
-        return sum(self._count(db, client, *used[client.email], today) for client in clients)
+        for email, (up, down) in used.items():
+            before = self._pending.get(email, (0, 0))
+            self._pending[email] = (before[0] + up, before[1] + down)
+            self._fresh.add(email)
+
+    def _pending_clients(self, db: Session) -> list[Client]:
+        return list(db.scalars(select(Client).where(Client.email.in_(self._pending))))
+
+    def _note_use(self, db: Session) -> None:
+        owners = db.scalars(select(Client.person_id).where(Client.email.in_(self._fresh)))
+        self._used |= {owner: now() for owner in owners if owner is not None}
+        self._fresh.clear()
 
     def _online(self, person: Person) -> bool:
         used = self._used.get(person.id)
@@ -486,13 +523,13 @@ class VpnService:
         down = remote.down - client.seen_down if remote.down >= client.seen_down else remote.down
         client.seen_up, client.seen_down = remote.up, remote.down
         self._move(PANEL, up, down)
+        if up or down:
+            self._fresh.add(client.email)
         return self._count(db, client, up, down, today)
 
     def _count(self, db: Session, client: Client, up: int, down: int, today: date) -> int:
         if up == 0 and down == 0:
             return 0
-        if client.person_id is not None:
-            self._used[client.person_id] = now()
         row = insert(Traffic).values(client_id=client.id, day=today, up_bytes=up, down_bytes=down)
         db.execute(
             row.on_conflict_do_update(

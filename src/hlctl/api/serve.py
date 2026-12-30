@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 
 import uvicorn
 
@@ -22,14 +23,21 @@ from hlctl.vpn.xray_api import XrayServer
 
 LOOPBACK = "127.0.0.1"
 SYNC_SECONDS = 3
+STORE_SECONDS = 60
 log = logging.getLogger("hlctl.api")
 
 
 def poll_forever(service: VpnService, seconds: int, stop: Event) -> None:
     failing = False
+    stored = -STORE_SECONDS
     while not stop.is_set():
         try:
-            service.record_traffic()
+            # Reading is cheap. Writing wears the disk, so it happens less often.
+            if monotonic() - stored >= STORE_SECONDS:
+                stored = monotonic()
+                service.record_traffic()
+            else:
+                service.read_traffic()
             if failing:
                 log.info("traffic poll works again")
             failing = False
@@ -40,6 +48,10 @@ def poll_forever(service: VpnService, seconds: int, stop: Event) -> None:
         except Exception:
             log.exception("traffic poll crashed")
         stop.wait(seconds)
+    try:
+        service.record_traffic()
+    except HlctlError as exc:
+        log.warning("the last traffic is lost: %s", exc)
 
 
 def sync_forever(service: VpnService, stop: Event) -> None:

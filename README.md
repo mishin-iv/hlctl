@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.10.0; dir=/var/lib/hl/hlctl
+v=0.11.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -164,7 +164,7 @@ kind: Monitoring
 retention_days: 90
 ```
 
-hl-api publishes what it and the agent know at `/metrics`, with a token of its own. The dashboards are part of hlctl, so they change with its version; make your own in Grafana as its admin (`hlctl secret get kv/platform/grafana/admin-password`).
+hl-api publishes what it and the agent know at `/metrics`, and the VPN traffic, which is read every 10 seconds, at `/metrics/live`, with a token of its own. The dashboards are part of hlctl, so they change with its version; make your own in Grafana as its admin (`hlctl secret get kv/platform/grafana/admin-password`).
 
 Everything listens on 127.0.0.1. Who can reach Grafana may look at everything, including the names of people, so open it like the web interface: `ssh -L 8095:127.0.0.1:8095 -L 3000:127.0.0.1:3000 server`. With `grafana: http://localhost:3000` in `web.yaml`, the web interface links to the dashboards.
 
@@ -294,6 +294,10 @@ Nothing to do. With `default: true` under `ad_blocking`, everybody with a link b
 ### From v0.9 to v0.10
 
 Nothing to do. The `legacy` section and `backend: xray` replace the panel when you are ready.
+
+### From v0.10 to v0.11
+
+Nothing to do. Traffic is read every 10 seconds and stored once a minute, so a crash can lose the last minute of it.
 
 ## Everyday commands
 

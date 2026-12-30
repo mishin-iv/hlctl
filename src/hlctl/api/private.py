@@ -218,6 +218,10 @@ def create_private_app(
         text = metrics.build(service, outbox, watch, dns)
         return Response(text, media_type=metrics.CONTENT_TYPE)
 
+    @app.get("/metrics/live", dependencies=[Depends(RequireScope(tokens, "metrics"))])
+    def live_metric() -> Response:
+        return Response(metrics.live(service), media_type=metrics.CONTENT_TYPE)
+
     @app.get("/v1/overview", dependencies=reader)
     def overview() -> Overview:
         return overviews.build(service, outbox, watch, dns)

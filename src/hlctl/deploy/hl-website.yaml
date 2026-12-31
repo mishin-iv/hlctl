@@ -1,0 +1,29 @@
+# The website: a folder of files, served on 127.0.0.1:8096 for hl-traefik.
+name: hl-website
+services:
+  hl-website:
+    image: docker.io/joseluisq/static-web-server:2.44.4-alpine
+    container_name: hl-website
+    network_mode: host
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: 127.0.0.1
+      SERVER_PORT: "8096"
+      SERVER_ROOT: /site
+      SERVER_ERROR_PAGE_404: /site/index.html
+      SERVER_CACHE_CONTROL_HEADERS: "false"
+      SERVER_LOG_LEVEL: warn
+    # hlctl adds the folder with the files.
+    volumes: []
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8096/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

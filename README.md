@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.11.0; dir=/var/lib/hl/hlctl
+v=0.12.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -116,7 +116,7 @@ docker compose -f src/hlctl/deploy/hl-api.yaml up -d
 hlctl vpn import-legacy
 ```
 
-Then add `deploy/nginx-location.conf` to your site and enable `deploy/hl-api-backup.timer`.
+Then add `deploy/nginx-location.conf` to your site, or use `ingress.yaml` (below), and enable `deploy/hl-api-backup.timer`.
 
 If `docker compose` says the client is newer than the server, set `DOCKER_API_VERSION` to the server's version (`docker version`).
 
@@ -212,6 +212,28 @@ docker compose -f src/hlctl/deploy/hl-xhttp.yaml up -d
 
 Then set the default fallback of the main inbound to `127.0.0.1:8092`. People have the same key on both servers. hl-api adds, resets and removes them on the second one within seconds, and counts its traffic too.
 
+### Websites and certificates
+
+An `ingress.yaml` starts [Traefik](https://traefik.io) as the web server, and a small server for the files of your website:
+
+```yaml
+apiVersion: hl/v1
+kind: Ingress
+cloudflare_token: {ref: kv/platform/cloudflare/dns-token}   # may edit the DNS records of the zone
+website: /srv/website                                       # example.org, www leads there too
+routes:
+  files.example.org: {to: "http://127.0.0.1:3923"}          # a web server on this machine
+  old.example.org: {passthrough: "127.0.0.1:8443"}          # one with its own certificate
+```
+
+Certificates come from Let's Encrypt, with a DNS record as proof, so no port has to be open for them. They are kept in `/var/lib/hl/traefik`. The subscriptions get their route by themselves, and a wrong link looks like any page that isn't there.
+
+Traefik listens on 127.0.0.1:8445 only. Set `site: 127.0.0.1:8445` in the `tcp` section of `vpn/xray.yaml`, and the VPN server on port 443 sends every visitor without a key there. The VPN server then needs Traefik for every new connection, so changes to it wait for an admin's yes. Do that in a second step, when the certificates are there:
+
+```sh
+curl --resolve example.org:8445:127.0.0.1 https://example.org:8445/
+```
+
 ### Leaving the old server
 
 The `tcp` section runs a Reality server without the panel, in its own container on `127.0.0.1:8093` and with a key that hlctl creates:
@@ -298,6 +320,10 @@ Nothing to do. The `legacy` section and `backend: xray` replace the panel when y
 ### From v0.10 to v0.11
 
 Nothing to do. Traffic is read every 10 seconds and stored once a minute, so a crash can lose the last minute of it.
+
+### From v0.11 to v0.12
+
+Nothing to do. Add `ingress.yaml` when you want Traefik instead of a web server of your own.
 
 ## Everyday commands
 

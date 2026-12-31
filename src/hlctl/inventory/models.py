@@ -134,6 +134,35 @@ class Dns(Document):
     block: list[Domain] = []
 
 
+class Route(Strict):
+    """Where a name leads. Exactly one of the two."""
+
+    # A web server on this machine. Traefik gets the certificate and removes the encryption.
+    to: str | None = Field(default=None, pattern=r"^http://[\w.-]+:\d{1,5}$")
+    # Host and port of a web server with a certificate of its own. It gets the connection as it is.
+    passthrough: str | None = Field(default=None, pattern=r"^[\w.-]+:\d{1,5}$")
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.to is None) == (self.passthrough is None):
+            raise ValueError("needs either to or passthrough")
+        return self
+
+
+class Ingress(Document):
+    """`ingress.yaml`: turns on Traefik, for the website, the subscriptions and more names."""
+
+    kind: Literal["Ingress"]
+    # May change the DNS records of the zone. Let's Encrypt asks for one as a proof.
+    cloudflare_token: SecretRef
+    acme_server: str = Field(
+        default="https://acme-v02.api.letsencrypt.org/directory", pattern=r"^https://"
+    )
+    # The folder with the files of the site's own domain.
+    website: str = Field(pattern=r"^/[\w./-]+$")
+    routes: dict[Domain, Route] = {}
+
+
 class Lan(Strict):
     ipv4: str
 

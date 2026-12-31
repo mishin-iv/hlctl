@@ -1,0 +1,27 @@
+# The web server: websites, subscriptions and their certificates from Let's Encrypt.
+# Port 443 belongs to the VPN servers, which send everybody without a key to 127.0.0.1:8445.
+name: hl-traefik
+services:
+  hl-traefik:
+    image: docker.io/library/traefik:v3.8.3
+    container_name: hl-traefik
+    command: [--configFile=/run/hl/traefik.yaml]
+    network_mode: host          # reaches what listens on loopback
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    environment:
+      CF_DNS_API_TOKEN_FILE: /run/hl/cloudflare-token
+    volumes:
+      - /var/lib/hl/run/hl-traefik:/run/hl:ro
+      - /var/lib/hl/traefik:/certificates
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8446/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

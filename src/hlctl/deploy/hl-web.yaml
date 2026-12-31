@@ -2,7 +2,7 @@
 name: hl-web
 services:
   hl-web:
-    image: ghcr.io/mishin-iv/hlctl:v0.11.0
+    image: ghcr.io/mishin-iv/hlctl:v0.12.0
     container_name: hl-web
     command: [web, run]
     network_mode: host

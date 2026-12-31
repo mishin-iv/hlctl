@@ -13,6 +13,7 @@ from hlctl.api import settings as api_settings
 from hlctl.dns import config as dns
 from hlctl.engine.template import Placeholders
 from hlctl.errors import ConfigError
+from hlctl.ingress import config as ingress
 from hlctl.inventory.loader import Inventory
 from hlctl.inventory.models import GenerateSpec, GeoFiles
 from hlctl.monitoring import config as monitoring
@@ -112,6 +113,15 @@ def render(inventory: Inventory) -> Render:
     if inventory.web is not None:
         settings = web_settings.build(inventory.web, store)
         projects.append(_project("hl-web", "web.json", settings))
+    if inventory.ingress is not None:
+        found = inventory.ingress
+        more = {ingress.WEBSITE: ingress.website(found)}
+        projects.append(_ready_made(ingress.WEBSITE, {}, [], more))
+        texts = ingress.files(found, inventory.site, inventory.subscription, store)
+        # A VPN server needs its website for every new connection, not only for visitors.
+        needed = inventory.vpn.tcp is not None and inventory.vpn.tcp.site == ingress.TLS
+        traefik = _ready_made(ingress.NAME, texts, [ingress.CERTIFICATES], {})
+        projects.append(traefik.model_copy(update={"manual": needed}))
     if inventory.dns is not None:
         node = inventory.node(inventory.dns.node)
         more = {dns.NAME: dns.service(inventory.dns, node, inventory.site)}

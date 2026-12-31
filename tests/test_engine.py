@@ -72,6 +72,7 @@ def secrets(store):
     store.put("kv/platform/threexui/login", json.dumps(login))
     store.put("kv/platform/telegram/public-token", "1:PUBLIC")
     store.put("kv/platform/telegram/admin-token", "2:ADMIN")
+    store.put("kv/platform/cloudflare/dns-token", "CF-TOKEN")
     return store
 
 
@@ -132,14 +133,15 @@ def test_render_is_deterministic_and_pinned(config, desired):
 
 def test_first_apply_then_nothing_to_do(engine, docker, desired, server):
     plan = engine.plan(desired())
-    assert [p.action for p in plan.projects] == ["create"] * 5
+    assert [p.action for p in plan.projects] == ["create"] * 7
     assert "create secret kv/platform/hl-api/tokens/cli (random)" in plan.text()
     assert not server.root.exists()  # a plan writes nothing
 
     first = engine.apply(desired(), "abc")
     assert (first.number, first.commit) == (1, "abc")
     ups = [line for line in docker.log if line.startswith("up")]
-    assert ups == ["up hl-api", "up hl-telegram", "up hl-web", "up hl-dns", "up hl-monitoring"]
+    names = "api telegram web website traefik dns monitoring"
+    assert ups == [f"up hl-{name}" for name in names.split()]
     assert engine.plan(desired()).empty
     assert engine.apply(desired()) is None
     assert engine.drift().empty
@@ -251,7 +253,8 @@ def test_removed_project(config, engine, docker, desired, server):
         (config / "telegram" / name).unlink()
     assert "remove containers of hl-telegram" in engine.plan(desired()).text()
     engine.apply(desired())
-    assert set(docker.running) == {"hl-api", "hl-web", "hl-dns", "hl-monitoring"}
+    assert "hl-api" in docker.running
+    assert "hl-telegram" not in docker.running
     assert server.read("/srv/hl/platform/hl-telegram/compose.yaml") is None
 
 

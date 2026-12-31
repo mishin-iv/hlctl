@@ -11,6 +11,7 @@ from hlctl.errors import ConfigError
 from hlctl.inventory.models import (
     Dns,
     Health,
+    Ingress,
     Lock,
     Monitoring,
     Node,
@@ -33,6 +34,7 @@ AnyDocument = Annotated[
     | Web
     | Monitoring
     | Dns
+    | Ingress
     | Node
     | Person
     | VpnServer
@@ -44,7 +46,14 @@ AnyDocument = Annotated[
 ]
 _adapter: TypeAdapter[AnyDocument] = TypeAdapter(AnyDocument)
 
-OPTIONAL = ("hl.lock", "health.yaml", "web.yaml", "monitoring.yaml", "dns.yaml")
+OPTIONAL = (
+    "hl.lock",
+    "health.yaml",
+    "web.yaml",
+    "monitoring.yaml",
+    "dns.yaml",
+    "ingress.yaml",
+)
 FOLDERS = ("nodes", "people", "vpn", "telegram", "telegram/texts")
 
 
@@ -63,6 +72,7 @@ class Inventory:
     web: Web | None = None
     monitoring: Monitoring | None = None
     dns: Dns | None = None
+    ingress: Ingress | None = None
 
     @property
     def observed(self) -> bool:
@@ -135,6 +145,11 @@ def load(root: Path) -> Inventory:
             problems.append(f"{document.kind}: node {document.node!r} is not in nodes/")
     if any(server.ad_blocking for server in servers) and not of(Dns):
         problems.append("VpnServer: ad_blocking needs dns.yaml")
+    for ingress in of(Ingress):
+        for own in (
+            {sites[0].domain, f"www.{sites[0].domain}"} & ingress.routes.keys() if sites else ()
+        ):
+            problems.append(f"Ingress: {own} already leads to the website")
     if not any("admins" in p.groups for p in people):
         problems.append("people/: at least one person must be in group 'admins'")
     bots, texts = of(TelegramBots), {t.language: t.texts for t in of(TextsFile)}
@@ -157,6 +172,7 @@ def load(root: Path) -> Inventory:
         web=next(iter(of(Web)), None),
         monitoring=next(iter(of(Monitoring)), None),
         dns=next(iter(of(Dns)), None),
+        ingress=next(iter(of(Ingress)), None),
     )
 
 

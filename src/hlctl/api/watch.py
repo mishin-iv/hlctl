@@ -55,6 +55,12 @@ class Watch:
 
     def result(self, result: ApplyResult) -> None:
         with Session(self._engine) as db, db.begin():
+            if result.topic == "address":
+                last = select(Event.subject).where(Event.action == "address")
+                if db.scalar(last.order_by(Event.id.desc()).limit(1)) != result.commit:
+                    db.add(Event(actor="agent", action="address", subject=result.commit))
+                    self._tell(db, "apply-result", {"ok": result.ok, "text": result.text})
+                return
             done = "applied" if result.ok else "not-applied"
             if db.scalar(
                 select(Event.id).where(Event.action == done, Event.subject == result.commit)

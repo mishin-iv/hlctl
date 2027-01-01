@@ -109,6 +109,7 @@ _SENTENCES = {
     "approved": "Change {} was approved",
     "applied": "Change {} was applied",
     "not-applied": "Change {} was not applied",
+    "address": "The DNS records follow the home address {}",
 }
 
 

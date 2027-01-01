@@ -24,6 +24,7 @@ from hlctl.engine.generations import Generation
 from hlctl.engine.render import render
 from hlctl.errors import ConfigError, HlctlError
 from hlctl.format import size
+from hlctl.ingress.address import Records, home_address
 from hlctl.inventory.loader import load
 from hlctl.inventory.models import GenerateSpec
 from hlctl.secrets.store import DEFAULT_ROOT, SecretStore
@@ -121,6 +122,21 @@ def apply_command(
     if not (plan.empty or yes):
         typer.confirm("Apply?", abort=True)
     _applied(engine.apply(wanted, commit))
+
+
+@app.command("address")
+def address_command(config: ConfigDir = Path(), secrets: SecretsDir = DEFAULT_ROOT) -> None:
+    """Show which DNS records the agent would move to the home address. Changes nothing."""
+    inventory = load(config)
+    if inventory.ingress is None or not inventory.ingress.follow_address:
+        raise HlctlError("ingress.yaml has no follow_address")
+    now = home_address()
+    typer.echo(f"The home address is {now}.")
+    token = SecretStore(secrets).get(inventory.ingress.cloudflare_token.ref)
+    with Records(inventory.site.domain, token) as records:
+        moves, problems = records.compare(inventory.ingress.follow_address, now)
+    for line in [*map(str, moves), *problems.values()] or ["Every record is right."]:
+        typer.echo(line)
 
 
 @app.command("rollback")

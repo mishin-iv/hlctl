@@ -21,6 +21,7 @@ from hlctl.cli.client import ApiClient
 from hlctl.engine.docker import Docker
 from hlctl.engine.engine import Engine
 from hlctl.errors import ConflictError, HlctlError
+from hlctl.ingress import address
 from hlctl.inventory.loader import Inventory, load
 from hlctl.inventory.models import Health
 from hlctl.secrets.store import SecretStore
@@ -43,11 +44,15 @@ class Monitor:
         self._silent = 0  # rounds in which hl-api didn't answer
         self._told: dict[str, str] = {}
         self._beats = 0
+        self._news: ApplyResult | None = None  # a new home address nobody was told about yet
 
     def look(self) -> list[Problem]:
         self._reload()
         self._heartbeat()
-        return self._checks.run()
+        problems = self._checks.run()
+        if self._news and self.result(self._news):
+            self._news = None
+        return problems
 
     def services(self) -> list[ServiceView]:
         """For the web interface and the metrics. Without both nothing is collected."""
@@ -137,7 +142,34 @@ class Monitor:
                 Check(lambda: checks.http(urls), hold=3),
                 Check(lambda: checks.certificate(site, days), every=360),
             ]
+            if inventory.ingress and inventory.ingress.follow_address:
+                built.append(Check(self._follow_address, every=5, hold=3))
         return built
+
+    def _follow_address(self) -> list[Problem]:
+        """Move the DNS records when the provider gave this home another address."""
+        inventory = self._inventory
+        if inventory is None or inventory.ingress is None:
+            return []
+        ingress = inventory.ingress
+        try:
+            now = address.home_address()
+            token = self._store.get(ingress.cloudflare_token.ref)
+            with address.Records(inventory.site.domain, token) as records:
+                moves, problems = records.compare(ingress.follow_address, now)
+                done, failed = records.apply(moves)
+        except HlctlError as exc:
+            text = f"The DNS records can't follow the home address: {exc}"
+            return [Problem(key="address", text=text[:1000])]
+        if done:
+            lines = "\n".join(map(str, done))
+            log.info("DNS records changed: %s", lines)
+            text = f"The DNS records follow the home address {now}.\n{lines}"
+            self._news = ApplyResult(topic="address", commit=now, ok=True, text=text[:2000])
+        return [
+            Problem(key=f"dns:{name}"[:100], text=text[:1000])
+            for name, text in (problems | failed).items()
+        ]
 
     def _drift(self) -> list[Problem]:
         try:

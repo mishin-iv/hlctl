@@ -67,9 +67,10 @@ class ReportAnswer(BaseModel):
 
 
 class ApplyResult(BaseModel):
-    """The outcome of one commit. Sent again until hl-api has it."""
+    """The outcome of one commit, or a new home address. Sent again until hl-api has it."""
 
-    commit: str = Field(max_length=64)
+    topic: Literal["commit", "address"] = "commit"
+    commit: str = Field(max_length=64)  # or the address
     ok: bool
     text: str = Field(max_length=2000)
 

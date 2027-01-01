@@ -150,6 +150,9 @@ def load(root: Path) -> Inventory:
             {sites[0].domain, f"www.{sites[0].domain}"} & ingress.routes.keys() if sites else ()
         ):
             problems.append(f"Ingress: {own} already leads to the website")
+        for name in ingress.follow_address if sites else ():
+            if not f".{name}".endswith(f".{sites[0].domain}"):
+                problems.append(f"Ingress: follow_address: {name} is not in {sites[0].domain}")
     if not any("admins" in p.groups for p in people):
         problems.append("people/: at least one person must be in group 'admins'")
     bots, texts = of(TelegramBots), {t.language: t.texts for t in of(TextsFile)}

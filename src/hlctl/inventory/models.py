@@ -161,6 +161,8 @@ class Ingress(Document):
     # The folder with the files of the site's own domain.
     website: str = Field(pattern=r"^/[\w./-]+$")
     routes: dict[Domain, Route] = {}
+    # A records at Cloudflare that always get the public address of this server. They must exist.
+    follow_address: list[Domain] = []
 
 
 class Lan(Strict):

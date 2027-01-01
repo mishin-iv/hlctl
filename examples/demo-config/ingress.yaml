@@ -5,3 +5,4 @@ website: /srv/website
 routes:
   files.example.org: {to: "http://127.0.0.1:3923"}
   old.example.org: {passthrough: "127.0.0.1:8443"}
+follow_address: [example.org, files.example.org]

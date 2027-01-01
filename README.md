@@ -70,7 +70,7 @@ The agent asks GitHub once a minute. It opens no port, and GitHub holds no key t
 Install it as root, with [uv](https://docs.astral.sh/uv/) in `/usr/local/bin` and `hl.lock` in the config repo. The GitHub token is a fine-grained one for the config repo only, with *Contents: read*, *Pull requests: read and write* and *Commit statuses: read and write*.
 
 ```sh
-v=0.12.0; dir=/var/lib/hl/hlctl
+v=0.13.0; dir=/var/lib/hl/hlctl
 install -d -m 700 $dir/$v
 curl -fsSL https://github.com/mishin-iv/hlctl/archive/refs/tags/v$v.tar.gz | tar xz --strip-components=1 -C $dir/$v
 (cd $dir/$v && UV_PYTHON_INSTALL_DIR=$dir/python UV_CACHE_DIR=$dir/cache uv sync --locked --no-dev --no-editable && touch .ready)
@@ -224,6 +224,7 @@ website: /srv/website                                       # example.org, www l
 routes:
   files.example.org: {to: "http://127.0.0.1:3923"}          # a web server on this machine
   old.example.org: {passthrough: "127.0.0.1:8443"}          # one with its own certificate
+follow_address: [example.org, files.example.org]            # optional, see below
 ```
 
 Certificates come from Let's Encrypt, with a DNS record as proof, so no port has to be open for them. They are kept in `/var/lib/hl/traefik`. The subscriptions get their route by themselves, and a wrong link looks like any page that isn't there.
@@ -233,6 +234,14 @@ Traefik listens on 127.0.0.1:8445 only. Set `site: 127.0.0.1:8445` in the `tcp` 
 ```sh
 curl --resolve example.org:8445:127.0.0.1 https://example.org:8445/
 ```
+
+#### When the provider changes your address
+
+With `follow_address`, the agent asks two services for the public IPv4 address every five minutes. If both name a new one, it changes the A records of these names at Cloudflare and the admin bot tells you. If it can't for a quarter of an hour, you get an alert.
+
+- It touches only the names in the list. Each needs exactly one A record: the agent never creates or deletes one.
+- Records without Cloudflare's proxy get a lifetime of 60 seconds, so that devices notice a move quickly.
+- `hlctl address` shows what the agent would change, and changes nothing. A plan doesn't show it, because DNS records are not part of the server.
 
 ### Leaving the old server
 
@@ -324,6 +333,10 @@ Nothing to do. Traffic is read every 10 seconds and stored once a minute, so a c
 ### From v0.11 to v0.12
 
 Nothing to do. Add `ingress.yaml` when you want Traefik instead of a web server of your own.
+
+### From v0.12 to v0.13
+
+Nothing to do. Add `follow_address` to `ingress.yaml` when the DNS records should follow your home address.
 
 ## Everyday commands
 

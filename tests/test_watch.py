@@ -123,6 +123,17 @@ def test_result_is_told_once(watch, told, at):
     assert told() == [("apply-result", "Applied.")]
 
 
+def test_the_admins_hear_of_every_move_once(watch, told):
+    for ip in (
+        "8.8.8.8",
+        "8.8.8.8",
+        "8.8.4.4",
+        "8.8.8.8",
+    ):  # a repeated message, then there and back
+        watch.result(ApplyResult(topic="address", commit=ip, ok=True, text=ip))
+    assert told() == [("apply-result", ip) for ip in ("8.8.8.8", "8.8.4.4", "8.8.8.8")]
+
+
 def test_scopes_over_http(private_api, store):
     def call(client, method, path, body=None):
         headers = {"authorization": "Bearer " + store.get(token_secret(client))}

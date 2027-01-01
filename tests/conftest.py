@@ -2,16 +2,22 @@ import json
 import shutil
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from fakes import FakePanel
 from fastapi.testclient import TestClient
 
+from hlctl.agent import monitor as monitor_module
+from hlctl.agent.monitor import Monitor
 from hlctl.api import settings as api_settings
 from hlctl.api.db import make_engine, migrate
 from hlctl.api.private import create_private_app
 from hlctl.api.watch import Watch
+from hlctl.engine.engine import Engine
+from hlctl.engine.host import Host
+from hlctl.errors import BackendError
 from hlctl.inventory.loader import load
 from hlctl.secrets.store import SecretStore
 from hlctl.telegram.outbox import Outbox, ScheduleSettings
@@ -98,3 +104,35 @@ def watch(engine):
 @pytest.fixture
 def private_api(settings, service, outbox, watch):
     return TestClient(create_private_app(service, outbox, watch, settings.tokens, Event()))
+
+
+@pytest.fixture
+def monitor(config, store, tmp_path, monkeypatch):
+    store.put("kv/platform/telegram/admin-token", "2:ADMIN")
+    store.put(api_settings.token_secret("agent"), "agent-token")
+    link = tmp_path / "current"
+    link.symlink_to(config)
+    docker = SimpleNamespace(containers=lambda *_: [])
+    monitor = Monitor(link, store, docker)
+    monitor._engine = Engine(store, docker, Host(tmp_path / "server"))
+    monitor._reload()
+    monitor.calls, monitor.sent, monitor.down = [], [], False
+
+    class Api:
+        def __init__(self, url, token):
+            assert token == "agent-token"
+
+        def call(self, method, path, json):
+            if monitor.down:
+                raise BackendError("hl-api is unreachable")
+            monitor.calls.append(path)
+            return {"approved": True}
+
+    def post(url, json, timeout):
+        assert url == "https://api.telegram.org/bot2:ADMIN/sendMessage"
+        monitor.sent.append(json["text"])
+        return httpx.Response(200)
+
+    monkeypatch.setattr(monitor_module, "ApiClient", Api)
+    monkeypatch.setattr(monitor_module.httpx, "post", post)
+    return monitor

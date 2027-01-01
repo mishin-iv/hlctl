@@ -8,13 +8,10 @@ import pytest
 from hlctl.agent import checks
 from hlctl.agent import monitor as monitor_module
 from hlctl.agent.checks import Check, Checks
-from hlctl.agent.monitor import Monitor
 from hlctl.agent.views import ApplyResult, Problem, Report
 from hlctl.api import settings as api_settings
 from hlctl.engine.docker import Container
-from hlctl.engine.engine import Engine
-from hlctl.engine.host import Host
-from hlctl.errors import BackendError, HlctlError
+from hlctl.errors import HlctlError
 from hlctl.inventory.loader import load
 from hlctl.inventory.models import Health
 
@@ -113,38 +110,6 @@ def test_host(tmp_path, monkeypatch):
     found = checks.host(LIMITS, tmp_path)
     assert keys(found) == ["disk:/", "disk:/gone", "swap", "memory", "temperature", "power"]
     assert found[0].text == "Disk / is 90% full."
-
-
-@pytest.fixture
-def monitor(config, store, tmp_path, monkeypatch):
-    store.put("kv/platform/telegram/admin-token", "2:ADMIN")
-    store.put(api_settings.token_secret("agent"), "agent-token")
-    link = tmp_path / "current"
-    link.symlink_to(config)
-    docker = SimpleNamespace(containers=lambda *_: [])
-    monitor = Monitor(link, store, docker)
-    monitor._engine = Engine(store, docker, Host(tmp_path / "server"))
-    monitor._reload()
-    monitor.calls, monitor.sent, monitor.down = [], [], False
-
-    class Api:
-        def __init__(self, url, token):
-            assert token == "agent-token"
-
-        def call(self, method, path, json):
-            if monitor.down:
-                raise BackendError("hl-api is unreachable")
-            monitor.calls.append(path)
-            return {"approved": True}
-
-    def post(url, json, timeout):
-        assert url == "https://api.telegram.org/bot2:ADMIN/sendMessage"
-        monitor.sent.append(json["text"])
-        return httpx.Response(200)
-
-    monkeypatch.setattr(monitor_module, "ApiClient", Api)
-    monkeypatch.setattr(monitor_module.httpx, "post", post)
-    return monitor
 
 
 def test_direct_messages_only_when_the_usual_way_is_broken(monitor):
